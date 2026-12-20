@@ -1,0 +1,29 @@
+# Build output
+.gradle/
+build/
+out/
+bin/
+
+# IDEs
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Secrets and local configuration - never commit
+.env
+*.pem
+*.key
+
+# Logs
+*.log
+
+# Frontend (later phases)
+node_modules/
+dist/

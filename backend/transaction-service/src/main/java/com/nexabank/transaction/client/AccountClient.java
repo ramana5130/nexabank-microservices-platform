@@ -1,0 +1,84 @@
+package com.nexabank.transaction.client;
+
+import java.math.BigDecimal;
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.Map;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+
+/**
+ * Synchronous call to Account Service's internal posting endpoint.
+ * Outcomes are split in two so the caller can decide what is safe:
+ * <ul>
+ *   <li>{@link PostingRejectedException}: Account Service definitively refused (4xx other than 409). Nothing moved.</li>
+ *   <li>{@link PostingUnavailableException}: outcome unknown (timeout, 5xx, 409 conflict). Retrying is safe because
+ *       Account Service applies each reference at most once.</li>
+ * </ul>
+ */
+@Component
+public class AccountClient {
+
+    private final RestClient client;
+
+    public AccountClient(@Value("${clients.account.base-url}") String baseUrl,
+            @Value("${clients.account.timeout}") Duration timeout) {
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(timeout);
+        this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+    }
+
+    public void postTransfer(UUID reference, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
+            String currency) {
+        PostingRequest body = new PostingRequest(reference, sourceAccountId, targetAccountId, amount, currency);
+        try {
+            client.post()
+                    .uri("/internal/v1/accounts/transfers")
+                    .body(body)
+                    .retrieve()
+                    .toBodilessEntity();
+        } catch (HttpClientErrorException ex) {
+            if (ex.getStatusCode().value() == 409) {
+                throw new PostingUnavailableException("Account service reported a concurrent update", ex);
+            }
+            throw new PostingRejectedException(extractDetail(ex));
+        } catch (RestClientException ex) {
+            throw new PostingUnavailableException("Account service did not respond in time", ex);
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static String extractDetail(HttpClientErrorException ex) {
+        try {
+            Map<String, Object> problem = ex.getResponseBodyAs(Map.class);
+            if (problem != null && problem.get("detail") != null) {
+                return String.valueOf(problem.get("detail"));
+            }
+        } catch (RuntimeException ignored) {
+            // fall through to the generic reason
+        }
+        return "Rejected by account service (HTTP " + ex.getStatusCode().value() + ")";
+    }
+
+    public record PostingRequest(UUID reference, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
+            String currency) {
+    }
+
+    public static class PostingRejectedException extends RuntimeException {
+        public PostingRejectedException(String message) {
+            super(message);
+        }
+    }
+
+    public static class PostingUnavailableException extends RuntimeException {
+        public PostingUnavailableException(String message, Throwable cause) {
+            super(message, cause);
+        }
+    }
+}

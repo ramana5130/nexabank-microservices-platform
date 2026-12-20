@@ -1,0 +1,55 @@
+package com.nexabank.account.client;
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
+import com.nexabank.account.common.BusinessException;
+import java.net.http.HttpClient;
+import java.time.Duration;
+import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.client.JdkClientHttpRequestFactory;
+import org.springframework.stereotype.Component;
+import org.springframework.web.client.HttpClientErrorException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+
+/**
+ * Synchronous dependency on Customer Service (KYC check at account opening).
+ * Phase 1 uses a plain RestClient with explicit timeouts; Phase 2 routes this through the gateway,
+ * and Phase 7 wraps it with a circuit breaker.
+ */
+@Component
+public class CustomerClient {
+
+    private final RestClient client;
+
+    public CustomerClient(@Value("${clients.customer.base-url}") String baseUrl,
+            @Value("${clients.customer.timeout}") Duration timeout) {
+        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
+        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
+        requestFactory.setReadTimeout(timeout);
+        this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+    }
+
+    public CustomerSnapshot getCustomer(UUID customerId) {
+        try {
+            CustomerSnapshot snapshot = client.get()
+                    .uri("/api/v1/customers/{id}", customerId)
+                    .retrieve()
+                    .body(CustomerSnapshot.class);
+            if (snapshot == null) {
+                throw new BusinessException(HttpStatus.BAD_GATEWAY, "Customer service returned an empty response");
+            }
+            return snapshot;
+        } catch (HttpClientErrorException.NotFound ex) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "Customer not found");
+        } catch (RestClientException ex) {
+            throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "Customer service is unavailable");
+        }
+    }
+
+    /** Only the fields this service needs; the rest of the customer record stays private to Customer Service. */
+    @JsonIgnoreProperties(ignoreUnknown = true)
+    public record CustomerSnapshot(UUID id, String kycStatus) {
+    }
+}
