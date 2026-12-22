@@ -12,31 +12,38 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.client.support.RestClientAdapter;
+import org.springframework.web.service.annotation.GetExchange;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 
 /**
  * Synchronous dependency on Customer Service (KYC check at account opening).
- * Phase 1 uses a plain RestClient with explicit timeouts; Phase 2 routes this through the gateway,
- * and Phase 7 wraps it with a circuit breaker.
+ * Uses the gateway's public customer route by default.
  */
 @Component
 public class CustomerClient {
 
-    private final RestClient client;
+    interface CustomerApi {
+        @GetExchange("/api/v1/customers/{id}")
+        CustomerSnapshot getCustomer(@PathVariable("id") UUID id);
+    }
+
+    private final CustomerApi client;
 
     public CustomerClient(@Value("${clients.customer.base-url}") String baseUrl,
             @Value("${clients.customer.timeout}") Duration timeout) {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(timeout);
-        this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        RestClient rest = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        this.client = HttpServiceProxyFactory.builderFor(RestClientAdapter.create(rest))
+                .build().createClient(CustomerApi.class);
     }
 
     public CustomerSnapshot getCustomer(UUID customerId) {
         try {
-            CustomerSnapshot snapshot = client.get()
-                    .uri("/api/v1/customers/{id}", customerId)
-                    .retrieve()
-                    .body(CustomerSnapshot.class);
+            CustomerSnapshot snapshot = client.getCustomer(customerId);
             if (snapshot == null) {
                 throw new BusinessException(HttpStatus.BAD_GATEWAY, "Customer service returned an empty response");
             }

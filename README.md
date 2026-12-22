@@ -2,7 +2,22 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 1 (project foundation), release `v0.1.0`. See the [roadmap](#roadmap).
+> **Status:** Phase 2 in development (`0.2.0-SNAPSHOT`). Phase 1 is the latest release.
+
+## Phase 2 gateway and REST clients
+
+Use `http://localhost:8080` for the public customer, account and transfer APIs.
+The Spring MVC gateway forwards JSON requests up to 64 KiB, preserves the
+idempotency key and returns relative Location headers. A timeout returns 504
+and a connection failure returns 502. Retry uncertain transfers using the
+original key and body. Do not automatically retry deposits.
+
+Account Service uses `GATEWAY_URL` for KYC. The gateway reads
+`CUSTOMER_SERVICE_URL`, `ACCOUNT_SERVICE_URL` and `TRANSACTION_SERVICE_URL`
+as origins without trailing slashes. Transaction Service uses `ACCOUNT_SERVICE_URL`
+directly for internal posting. Both service clients use Spring HTTP interfaces.
+The gateway does not route `/internal/**`. Keep ports 8081–8083 private.
+Authentication and authorization are planned for Phase 3.
 
 ## What Phase 1 delivers
 
@@ -15,10 +30,11 @@ A minimal but real business workflow across three services, each with its own da
 
 ```mermaid
 flowchart LR
-    Client[Postman / curl] --> C[Customer Service :8081]
-    Client --> A[Account Service :8082]
-    Client --> T[Transaction Service :8083]
-    A -- "KYC check (REST)" --> C
+    Client[Postman / curl] --> G[API Gateway :8080]
+    G --> C[Customer Service :8081]
+    G --> A[Account Service :8082]
+    G --> T[Transaction Service :8083]
+    A -- "KYC check" --> G
     T -- "post transfer (REST)" --> A
     C --- CDB[(customer_db)]
     A --- ADB[(account_db)]
@@ -61,11 +77,17 @@ set -a; source .env; set +a
 ./gradlew :backend:customer-service:bootRun
 ./gradlew :backend:account-service:bootRun
 ./gradlew :backend:transaction-service:bootRun
+./gradlew :backend:api-gateway:bootRun
 ```
 
 Flyway creates each service's tables on first start. The SQL Server image is x86-64; on Apple Silicon Docker runs it under emulation (Rosetta must be enabled).
 
 ## Verify it
+
+For Phase 2, set all three Postman collection variables (`customerUrl`,
+`accountUrl`, `transactionUrl`) to `http://localhost:8080` before running.
+Check `GET /actuator/health` on 8080 and confirm that
+`POST /internal/v1/accounts/transfers` on 8080 returns 404.
 
 Import `docs/api-documentation/nexabank-phase1.postman_collection.json` into Postman and run the collection in order. Each request has assertions; a green run proves the workflow, idempotent replay, rejection of a reused key, insufficient-funds handling, and final balances.
 
@@ -80,7 +102,7 @@ Health checks: `http://localhost:8081/actuator/health` (and 8082, 8083).
 ## Repository layout
 
 ```text
-backend/                  customer-service, account-service, transaction-service
+backend/                  api-gateway, customer-service, account-service, transaction-service
 infrastructure/docker/    SQL Server database initialisation
 docs/decisions/           Architecture Decision Records
 docs/api-documentation/   Postman collection

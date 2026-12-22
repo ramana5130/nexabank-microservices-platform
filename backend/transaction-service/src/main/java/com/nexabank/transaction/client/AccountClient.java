@@ -11,6 +11,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.client.support.RestClientAdapter;
+import org.springframework.web.service.annotation.PostExchange;
+import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 
 /**
  * Synchronous call to Account Service's internal posting endpoint.
@@ -24,25 +28,28 @@ import org.springframework.web.client.RestClientException;
 @Component
 public class AccountClient {
 
-    private final RestClient client;
+    interface AccountApi {
+        @PostExchange("/internal/v1/accounts/transfers")
+        void postTransfer(@RequestBody PostingRequest body);
+    }
+
+    private final AccountApi client;
 
     public AccountClient(@Value("${clients.account.base-url}") String baseUrl,
             @Value("${clients.account.timeout}") Duration timeout) {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(timeout);
-        this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        RestClient rest = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        this.client = HttpServiceProxyFactory.builderFor(RestClientAdapter.create(rest))
+                .build().createClient(AccountApi.class);
     }
 
     public void postTransfer(UUID reference, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
             String currency) {
         PostingRequest body = new PostingRequest(reference, sourceAccountId, targetAccountId, amount, currency);
         try {
-            client.post()
-                    .uri("/internal/v1/accounts/transfers")
-                    .body(body)
-                    .retrieve()
-                    .toBodilessEntity();
+            client.postTransfer(body);
         } catch (HttpClientErrorException ex) {
             if (ex.getStatusCode().value() == 409) {
                 throw new PostingUnavailableException("Account service reported a concurrent update", ex);
