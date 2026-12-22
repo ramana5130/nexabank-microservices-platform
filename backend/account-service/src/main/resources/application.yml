@@ -22,7 +22,7 @@ spring:
 
 clients:
   customer:
-    base-url: ${CUSTOMER_SERVICE_URL:http://localhost:8081}
+    base-url: ${GATEWAY_URL:http://localhost:8080}
     timeout: ${CUSTOMER_SERVICE_TIMEOUT:2s}
 
 management:

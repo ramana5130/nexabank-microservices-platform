@@ -1,0 +1,12 @@
+server:
+  port: 8080
+spring:
+  application:
+    name: api-gateway
+  threads:
+    virtual:
+      enabled: true
+routes:
+  customers: ${CUSTOMER_SERVICE_URL:http://localhost:8081}
+  accounts: ${ACCOUNT_SERVICE_URL:http://localhost:8082}
+  transfers: ${TRANSACTION_SERVICE_URL:http://localhost:8083}
