@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 2 in development (`0.2.0-SNAPSHOT`). Phase 1 is the latest release.
+> **Status:** Phase 2 merged. Phase 3.1 adds local identity infrastructure. The banking APIs still allow unauthenticated requests.
 
 ## Phase 2 gateway and REST clients
 
@@ -61,19 +61,39 @@ Design points worth reading in the code:
 - Docker with Compose
 - Postman (or curl)
 
-## Run it
+## Phase 3.1 local setup
+
+Keep the existing SQL Server running on localhost:1433. On this workstation
+it is the independent Docker container `mssql-local` with `customer_db`,
+`account_db` and `transaction_db`. Keep the existing Spring database
+credentials in your IDE or environment. Compose does not manage this container.
+
+On a fresh checkout, copy `.env.example` to `.env` once and fill in two
+different random passwords. Preserve any existing `.env`.
+
+```powershell
+docker compose up -d --wait
+docker compose ps
+```
+
+Open [Keycloak Admin Console](http://localhost:8180/admin/) using
+`KC_BOOTSTRAP_ADMIN_USERNAME` and `KC_BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
+This is a local development server. Only the master realm is expected at
+this stage. The NexaBank realm and Spring Security integration come later.
+PostgreSQL is internal to Compose. The named volume persists identity data
+across `docker compose down` and subsequent starts. Bootstrap credentials
+apply on first initialization. Editing the file does not reset existing passwords.
+
+Only for machines **without** SQL Server on 1433, set `MSSQL_SA_PASSWORD`
+in `.env` and run the optional stack with
+`docker compose -f docker-compose.yml -f docker-compose.sqlserver.yml up -d`.
+This provisions the three banking databases. Use the same file pair for shutdown.
+
+## Run the banking services
 
 ```bash
-# 1. Configure the database password (git-ignored)
-cp .env.example .env        # then edit MSSQL_SA_PASSWORD
-
-# 2. Start SQL Server and create the three databases
-docker compose up -d
-
-# 3. Export the password for the services (bash/zsh)
-set -a; source .env; set +a
-
-# 4. Start the services, one terminal each
+# Set MSSQL_SA_PASSWORD for each service using your existing SQL Server credentials.
+# Start one application per terminal. On Windows use .\gradlew.bat instead of ./gradlew.
 ./gradlew :backend:customer-service:bootRun
 ./gradlew :backend:account-service:bootRun
 ./gradlew :backend:transaction-service:bootRun
