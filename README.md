@@ -78,8 +78,8 @@ docker compose ps
 
 Open [Keycloak Admin Console](http://localhost:8180/admin/) using
 `KC_BOOTSTRAP_ADMIN_USERNAME` and `KC_BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
-This is a local development server. Only the master realm is expected at
-this stage. The NexaBank realm and Spring Security integration come later.
+This is a local development server. Only the master realm is expected
+on a fresh installation. Create the `nexabank` realm separately. Spring Security integration is pending.
 PostgreSQL is internal to Compose. The named volume persists identity data
 across `docker compose down` and subsequent starts. Bootstrap credentials
 apply on first initialization. Editing the file does not reset existing passwords.
@@ -88,6 +88,25 @@ Only for machines **without** SQL Server on 1433, set `MSSQL_SA_PASSWORD`
 in `.env` and run the optional stack with
 `docker compose -f docker-compose.yml -f docker-compose.sqlserver.yml up -d`.
 This provisions the three banking databases. Use the same file pair for shutdown.
+
+### Local employee test users
+
+In the `nexabank` realm, create the non-composite realm roles listed below.
+With the local bootstrap administrator available, run
+`./scripts/provision-local-employees.ps1` from PowerShell 7.
+The script saves generated passwords and Keycloak IDs in the ignored `.env`.
+Rerunning it checks existing mappings without resetting passwords. It refuses
+to adopt users whose IDs are missing from the local configuration.
+
+| Username | Application role | Password variable |
+| --- | --- | --- |
+| priya | KYC_OFFICER | NEXABANK_PRIYA_PASSWORD |
+| ravi | BANK_TELLER | NEXABANK_RAVI_PASSWORD |
+| anjali | BANK_MANAGER | NEXABANK_ANJALI_PASSWORD |
+| bankadmin | ADMIN | NEXABANK_BANKADMIN_PASSWORD |
+
+These identities have no banking customer records. The application ADMIN
+role grants no Keycloak administration privileges.
 
 ## Run the banking services
 

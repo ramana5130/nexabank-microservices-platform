@@ -1,0 +1,492 @@
+{
+  "info": {
+    "name": "NexaBank - Gateway and Keycloak",
+    "description": "Run Keycloak UserInfo after OAuth login. The ordered banking workflow writes synthetic records and assumes pre-RBAC services. All banking routes use port 8080.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "customerUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "accountUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "transactionUrl",
+      "value": "http://localhost:8080"
+    }
+  ],
+  "item": [
+    {
+      "name": "Keycloak UserInfo - verify login",
+      "request": {
+        "url": "http://localhost:8180/realms/nexabank/protocol/openid-connect/userinfo",
+        "method": "GET"
+      },
+      "event": [
+        {
+          "script": {
+            "exec": [
+              "pm.test('Login accepted', () => pm.response.to.have.status(200));",
+              "pm.test('Subject present', () => pm.expect(pm.response.json().sub).to.be.a('string').and.not.empty);"
+            ],
+            "type": "text/javascript"
+          },
+          "listen": "test"
+        }
+      ]
+    },
+    {
+      "request": {
+        "url": "http://localhost:8080/actuator/health",
+        "method": "GET",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "name": "Gateway health"
+    },
+    {
+      "name": "Banking workflow - creates test data",
+      "item": [
+        {
+          "name": "1. Register customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('KYC starts PENDING', () => pm.expect(body.kycStatus).to.eql('PENDING'));",
+                  "pm.collectionVariables.set('customerId', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{customerUrl}}/api/v1/customers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Asha\",\n  \"lastName\": \"Rao\",\n  \"email\": \"asha.rao.{{$timestamp}}@example.com\",\n  \"phone\": \"+91-9000000000\",\n  \"dateOfBirth\": \"1990-04-12\"\n}"
+            }
+          }
+        },
+        {
+          "name": "2. Open account before KYC (expect 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 until KYC is verified', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{accountUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"accountType\": \"SAVINGS\",\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "3. Verify KYC",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('VERIFIED', () => pm.expect(pm.response.json().kycStatus).to.eql('VERIFIED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{customerUrl}}/api/v1/customers/{{customerId}}/kyc",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"VERIFIED\"\n}"
+            }
+          }
+        },
+        {
+          "name": "4. Open account A",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('accountA', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{accountUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"accountType\": \"SAVINGS\",\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "5. Open account B",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('accountB', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{accountUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"accountType\": \"CURRENT\",\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "6. Deposit 1000.00 into A",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('balance is 1000', () => pm.expect(Number(pm.response.json().balance)).to.eql(1000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{accountUrl}}/api/v1/accounts/{{accountA}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 1000.00\n}"
+            }
+          }
+        },
+        {
+          "name": "7. Transfer 250.00 from A to B",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));",
+                  "pm.collectionVariables.set('transferId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountA}}\",\n  \"targetAccountId\": \"{{accountB}}\",\n  \"amount\": 250.00,\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "8. Replay the same request (same Idempotency-Key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK, not 201', () => pm.response.to.have.status(200));",
+                  "pm.test('same transfer id', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('transferId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountA}}\",\n  \"targetAccountId\": \"{{accountB}}\",\n  \"amount\": 250.00,\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "9. Same key, different amount (expect 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountA}}\",\n  \"targetAccountId\": \"{{accountB}}\",\n  \"amount\": 999.00,\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "10. Transfer more than the balance (expect FAILED)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey2', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 with FAILED status', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().status).to.eql('FAILED'); });",
+                  "pm.test('reason given', () => pm.expect(pm.response.json().failureReason).to.eql('Insufficient funds'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey2}}"
+              }
+            ],
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountA}}\",\n  \"targetAccountId\": \"{{accountB}}\",\n  \"amount\": 5000.00,\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "11. Check balances (A = 750, B = 250)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const accounts = pm.response.json();",
+                  "const a = accounts.find(x => x.id === pm.collectionVariables.get('accountA'));",
+                  "const b = accounts.find(x => x.id === pm.collectionVariables.get('accountB'));",
+                  "pm.test('A is 750', () => pm.expect(Number(a.balance)).to.eql(750));",
+                  "pm.test('B is 250', () => pm.expect(Number(b.balance)).to.eql(250));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts?customerId={{customerId}}"
+          }
+        },
+        {
+          "name": "12. Validation error (expect 400 with field errors)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('field errors present', () => pm.expect(pm.response.json().errors).to.have.property('email'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{customerUrl}}/api/v1/customers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"\",\n  \"lastName\": \"Rao\",\n  \"email\": \"not-an-email\",\n  \"dateOfBirth\": \"1990-04-12\"\n}"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "oauth2": [
+      {
+        "key": "tokenName",
+        "value": "NexaBank-Asha",
+        "type": "string"
+      },
+      {
+        "key": "grant_type",
+        "value": "authorization_code_with_pkce",
+        "type": "string"
+      },
+      {
+        "key": "authUrl",
+        "value": "http://localhost:8180/realms/nexabank/protocol/openid-connect/auth",
+        "type": "string"
+      },
+      {
+        "key": "accessTokenUrl",
+        "value": "http://localhost:8180/realms/nexabank/protocol/openid-connect/token",
+        "type": "string"
+      },
+      {
+        "key": "clientId",
+        "value": "nexabank-postman",
+        "type": "string"
+      },
+      {
+        "key": "redirect_uri",
+        "value": "https://oauth.pstmn.io/v1/browser-callback",
+        "type": "string"
+      },
+      {
+        "key": "scope",
+        "value": "openid profile email",
+        "type": "string"
+      },
+      {
+        "key": "client_authentication",
+        "value": "body",
+        "type": "string"
+      },
+      {
+        "key": "challengeAlgorithm",
+        "value": "S256",
+        "type": "string"
+      },
+      {
+        "key": "useBrowser",
+        "value": true,
+        "type": "boolean"
+      },
+      {
+        "key": "addTokenTo",
+        "value": "header",
+        "type": "string"
+      }
+    ],
+    "type": "oauth2"
+  }
+}
