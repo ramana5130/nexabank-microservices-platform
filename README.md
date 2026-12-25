@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 2 merged. Phase 3.1 adds local identity infrastructure. The banking APIs still allow unauthenticated requests.
+> **Status:** Phase 3.4 adds JWT authentication to the gateway. Direct service ports remain unsecured. Keep them private.
 
 ## Phase 2 gateway and REST clients
 
@@ -17,7 +17,13 @@ Account Service uses `GATEWAY_URL` for KYC. The gateway reads
 as origins without trailing slashes. Transaction Service uses `ACCOUNT_SERVICE_URL`
 directly for internal posting. Both service clients use Spring HTTP interfaces.
 The gateway does not route `/internal/**`. Keep ports 8081–8083 private.
-Authentication and authorization are planned for Phase 3.
+Gateway authentication requires a signed access token from `KEYCLOAK_ISSUER`
+(default `http://localhost:8180/realms/nexabank`) with `NEXABANK_AUDIENCE`
+(default `nexabank-api`), subject and expiration. Spring Security retrieves
+the signing keys from the realm's certs endpoint. The gateway forwards the
+validated bearer token, including on the Account Service round trip for KYC.
+Realm roles become ROLE_ authorities. Business role checks and resource
+ownership are pending. Any authenticated API user can currently access all banking routes.
 
 ## What Phase 1 delivers
 
@@ -79,7 +85,7 @@ docker compose ps
 Open [Keycloak Admin Console](http://localhost:8180/admin/) using
 `KC_BOOTSTRAP_ADMIN_USERNAME` and `KC_BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
 This is a local development server. Only the master realm is expected
-on a fresh installation. Create the `nexabank` realm separately. Spring Security integration is pending.
+on a fresh installation. Create the `nexabank` realm separately.
 PostgreSQL is internal to Compose. The named volume persists identity data
 across `docker compose down` and subsequent starts. Bootstrap credentials
 apply on first initialization. Editing the file does not reset existing passwords.
@@ -123,12 +129,17 @@ Flyway creates each service's tables on first start. The SQL Server image is x86
 
 ## Verify it
 
-For Phase 2, set all three Postman collection variables (`customerUrl`,
-`accountUrl`, `transactionUrl`) to `http://localhost:8080` before running.
-Check `GET /actuator/health` on 8080 and confirm that
-`POST /internal/v1/accounts/transfers` on 8080 returns 404.
-
-Import `docs/api-documentation/nexabank-phase1.postman_collection.json` into Postman and run the collection in order. Each request has assertions; a green run proves the workflow, idempotent replay, rejection of a reused key, insufficient-funds handling, and final balances.
+Restart the gateway and Account Service. Import
+`docs/api-documentation/nexabank-gateway.postman_collection.json`.
+Use the public `nexabank-postman` client with standard flow, S256 PKCE,
+the exact Postman callback URL and a dedicated audience mapper adding
+`nexabank-api` to access tokens. Select Use Token after login.
+On port 8080 check health without credentials (200), then request
+`GET /api/v1/customers/{existing-id}` with No Auth (401) and inherited
+OAuth (200). Internal posting at `/internal/v1/accounts/transfers` is
+blocked (401 anonymously, 403 with a valid token). The banking workflow
+creates synthetic records and moves test funds. The Phase 1 collection
+uses direct service ports and does not verify gateway security.
 
 Run the unit tests:
 

@@ -13,6 +13,7 @@ import java.util.Map;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.server.ResponseStatusException;
@@ -44,6 +45,9 @@ class PublicApiController {
         HttpRequest.Builder outbound = HttpRequest.newBuilder(URI.create(origin + path + (query == null ? "" : "?" + query)))
                 .timeout(Duration.ofSeconds(8))
                 .method(request.getMethod(), HttpRequest.BodyPublishers.ofByteArray(body));
+        if (request.getUserPrincipal() instanceof JwtAuthenticationToken auth) {
+            outbound.header("Authorization", "Bearer " + auth.getToken().getTokenValue());
+        }
         for (String name : List.of("Content-Type", "Accept", "Idempotency-Key")) {
             if (request.getHeader(name) != null) {
                 outbound.header(name, request.getHeader(name));
@@ -52,7 +56,7 @@ class PublicApiController {
         try {
             HttpResponse<byte[]> response = client.send(outbound.build(), HttpResponse.BodyHandlers.ofByteArray());
             var result = ResponseEntity.status(response.statusCode());
-            for (String name : List.of("Content-Type", "Retry-After", "Allow")) {
+            for (String name : List.of("Content-Type", "Retry-After", "Allow", "WWW-Authenticate")) {
                 response.headers().firstValue(name).ifPresent(value -> result.header(name, value));
             }
             // Created resources should be fetched through the same gateway.
