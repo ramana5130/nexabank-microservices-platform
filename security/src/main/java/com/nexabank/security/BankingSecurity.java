@@ -1,4 +1,4 @@
-package com.nexabank.gateway;
+package com.nexabank.security;
 
 import jakarta.servlet.DispatcherType;
 import jakarta.servlet.http.HttpServletResponse;
@@ -25,12 +25,16 @@ import org.springframework.security.oauth2.server.resource.authentication.JwtGra
 import org.springframework.security.web.SecurityFilterChain;
 
 @Configuration
-class GatewaySecurity {
+public class BankingSecurity {
     @Bean
     JwtDecoder decoder(
             @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
             @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String keys,
             @Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String audience) {
+        return forAudience(issuer, keys, audience);
+    }
+
+    public static JwtDecoder forAudience(String issuer, String keys, String audience) {
         NimbusJwtDecoder decoder = NimbusJwtDecoder.withJwkSetUri(keys).build();
         decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
                 JwtValidators.createDefaultWithIssuer(issuer),
@@ -41,29 +45,33 @@ class GatewaySecurity {
     }
 
     @Bean
-    SecurityFilterChain gateway(HttpSecurity http) throws Exception {
-        var converter = new JwtAuthenticationConverter();
-        converter.setJwtGrantedAuthoritiesConverter(GatewaySecurity::authorities);
-        return http
-                .csrf(csrf -> csrf.disable())
-                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
-                .requestCache(cache -> cache.disable())
+    SecurityFilterChain banking(HttpSecurity http, JwtDecoder decoder) throws Exception {
+        return configure(http, decoder)
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers("/api/v1/**").authenticated()
                         .anyRequest().denyAll())
+                .build();
+    }
+
+    public static HttpSecurity configure(HttpSecurity http, JwtDecoder decoder) throws Exception {
+        var converter = new JwtAuthenticationConverter();
+        converter.setJwtGrantedAuthoritiesConverter(BankingSecurity::authorities);
+        return http
+                .csrf(csrf -> csrf.disable())
+                .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
+                .requestCache(cache -> cache.disable())
                 .oauth2ResourceServer(oauth -> oauth
-                        .jwt(jwt -> jwt.jwtAuthenticationConverter(converter))
+                        .jwt(jwt -> jwt.decoder(decoder).jwtAuthenticationConverter(converter))
                         .authenticationEntryPoint((request, response, error) -> {
                             response.setHeader("WWW-Authenticate", "Bearer");
                             problem(response, 401, "Unauthorized");
                         })
-                        .accessDeniedHandler((request, response, error) -> problem(response, 403, "Forbidden")))
-                .build();
+                        .accessDeniedHandler((request, response, error) -> problem(response, 403, "Forbidden")));
     }
 
-    static Collection<GrantedAuthority> authorities(Jwt jwt) {
+    public static Collection<GrantedAuthority> authorities(Jwt jwt) {
         var result = new LinkedHashSet<>(new JwtGrantedAuthoritiesConverter().convert(jwt));
         if (jwt.getClaims().get("realm_access") instanceof Map<?, ?> realm
                 && realm.get("roles") instanceof Collection<?> roles) {

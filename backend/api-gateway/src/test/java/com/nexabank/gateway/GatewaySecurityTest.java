@@ -1,5 +1,7 @@
 package com.nexabank.gateway;
 
+import com.nexabank.security.BankingSecurity;
+
 import com.nimbusds.jose.*;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.JWKSet;
@@ -116,7 +118,7 @@ class GatewaySecurityTest {
     @Test
     void validTokenCarriesRolesAndScopesAndIsRelayed() throws Exception {
         String token = sign(claims(), key);
-        var authorities = GatewaySecurity.authorities(decoder.decode(token));
+        var authorities = BankingSecurity.authorities(decoder.decode(token));
         assertTrue(authorities.contains(new SimpleGrantedAuthority("ROLE_CUSTOMER")));
         assertTrue(authorities.contains(new SimpleGrantedAuthority("SCOPE_email")));
         assertEquals(204, get("/api/v1/customers/42", token).statusCode());

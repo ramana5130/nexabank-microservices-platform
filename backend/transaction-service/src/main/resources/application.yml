@@ -4,6 +4,13 @@ server:
 spring:
   application:
     name: transaction-service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER:http://localhost:8180/realms/nexabank}
+          jwk-set-uri: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}/protocol/openid-connect/certs
+          audiences: ${NEXABANK_AUDIENCE:nexabank-api}
   datasource:
     url: ${DB_URL:jdbc:sqlserver://localhost:1433;databaseName=transaction_db;encrypt=true;trustServerCertificate=true}
     username: ${DB_USERNAME:sa}

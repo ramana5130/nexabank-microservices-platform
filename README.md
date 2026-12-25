@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 3.4 adds JWT authentication to the gateway. Direct service ports remain unsecured. Keep them private.
+> **Status:** Phase 3.5 adds independent JWT validation in all three services. Keep direct ports private.
 
 ## Phase 2 gateway and REST clients
 
@@ -17,7 +17,8 @@ Account Service uses `GATEWAY_URL` for KYC. The gateway reads
 as origins without trailing slashes. Transaction Service uses `ACCOUNT_SERVICE_URL`
 directly for internal posting. Both service clients use Spring HTTP interfaces.
 The gateway does not route `/internal/**`. Keep ports 8081–8083 private.
-Gateway authentication requires a signed access token from `KEYCLOAK_ISSUER`
+Each application imports `BankingSecurity` from the shared `security` module.
+Public banking routes require a signed access token from `KEYCLOAK_ISSUER`
 (default `http://localhost:8180/realms/nexabank`) with `NEXABANK_AUDIENCE`
 (default `nexabank-api`), subject and expiration. Spring Security retrieves
 the signing keys from the realm's certs endpoint. The gateway forwards the
@@ -114,6 +115,48 @@ to adopt users whose IDs are missing from the local configuration.
 These identities have no banking customer records. The application ADMIN
 role grants no Keycloak administration privileges.
 
+### Internal transfer authentication
+
+After creating the local realm, run `./scripts/provision-local-posting.ps1`
+from PowerShell 7 at the repository root. This creates a confidential
+`transaction-service` client with only the client credentials grant and a
+dedicated `account-posting` audience. Its generated secret is saved in the
+ignored `.env`. Existing clients are never overwritten.
+
+Set **TRANSACTION_CLIENT_SECRET** in the Transaction Service run configuration
+only. Gradle does not automatically read `.env`. For a second checkout on
+the same machine, use the existing secret for the same realm. To launch from
+PowerShell in the configured checkout:
+
+```powershell
+$env:TRANSACTION_CLIENT_SECRET = (Get-Content .env | ConvertFrom-StringData).TRANSACTION_CLIENT_SECRET
+.\gradlew.bat :backend:transaction-service:bootRun
+```
+
+Account Service accepts internal POSTs only with the posting audience and
+`azp=transaction-service`. It rejects ordinary customer tokens. Transaction
+Service caches its own short-lived token and invalidates it on 401/403.
+Authentication outages leave transfers pending for a retry with the same
+idempotency key. Use HTTPS outside the local environment.
+
+## Local IntelliJ credentials
+
+Run `./scripts/setup-local-config.ps1` in PowerShell from the repository root.
+It creates blank files under `$HOME/NexaBank_Config` outside Git. All checkouts
+for this Windows user share the files. Rerunning preserves existing files.
+Edit only these local copies. The tracked files in `config/templates` must stay blank.
+
+| File | Value to fill in | IntelliJ run configurations |
+| --- | --- | --- |
+| `database.env` | Existing SQL Server password in `MSSQL_SA_PASSWORD` | Customer, Account, Transaction |
+| `transaction.env` | Existing Keycloak client secret in `TRANSACTION_CLIENT_SECRET` | Transaction only |
+
+In **Run → Edit Configurations → Environment variables**, browse for the files.
+Select both for Transaction Service. The gateway needs neither file.
+Keep the repository's ignored `.env` for Docker Compose and provisioning.
+If the local Keycloak client already exists, copy its secret from that original
+`.env` or from the client's Credentials tab. No new realm or database is needed.
+
 ## Run the banking services
 
 ```bash
@@ -129,7 +172,10 @@ Flyway creates each service's tables on first start. The SQL Server image is x86
 
 ## Verify it
 
-Restart the gateway and Account Service. Import
+Restart all four applications. Without a token, verify that GET requests to
+`/api/v1/customers/{id}` on 8081, `/api/v1/accounts/{id}` on 8082 and
+`/api/v1/transfers/{id}` on 8083 return 401. Public health checks remain available.
+Import
 `docs/api-documentation/nexabank-gateway.postman_collection.json`.
 Use the public `nexabank-postman` client with standard flow, S256 PKCE,
 the exact Postman callback URL and a dedicated audience mapper adding
