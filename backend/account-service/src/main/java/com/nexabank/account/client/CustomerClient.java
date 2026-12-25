@@ -14,6 +14,8 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.client.support.RestClientAdapter;
+import org.springframework.web.context.request.RequestContextHolder;
+import org.springframework.web.context.request.ServletRequestAttributes;
 import org.springframework.web.service.annotation.GetExchange;
 import org.springframework.web.service.invoker.HttpServiceProxyFactory;
 
@@ -36,7 +38,16 @@ public class CustomerClient {
         HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
         JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
         requestFactory.setReadTimeout(timeout);
-        RestClient rest = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        RestClient rest = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory)
+                .requestInitializer(request -> {
+                    // This synchronous KYC request re-enters the authenticated gateway.
+                    if (RequestContextHolder.getRequestAttributes() instanceof ServletRequestAttributes current) {
+                        String auth = current.getRequest().getHeader("Authorization");
+                        if (auth != null && auth.startsWith("Bearer ")) {
+                            request.getHeaders().set("Authorization", auth);
+                        }
+                    }
+                }).build();
         this.client = HttpServiceProxyFactory.builderFor(RestClientAdapter.create(rest))
                 .build().createClient(CustomerApi.class);
     }

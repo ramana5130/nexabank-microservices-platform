@@ -21,6 +21,12 @@ public class Customer {
     @Version
     private Long version;
 
+    @Column(name = "identity_issuer", length = 512, updatable = false)
+    private String identityIssuer;
+
+    @Column(name = "identity_subject", length = 255, updatable = false)
+    private String identitySubject;
+
     @Column(name = "first_name", nullable = false, length = 100)
     private String firstName;
 

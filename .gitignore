@@ -18,6 +18,12 @@ Thumbs.db
 
 # Secrets and local configuration - never commit
 .env
+*.env
+.env.*
+!.env.example
+application-local.properties
+application-local.yml
+application-local.yaml
 *.pem
 *.key
 

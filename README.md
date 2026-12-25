@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 2 in development (`0.2.0-SNAPSHOT`). Phase 1 is the latest release.
+> **Status:** Phase 3.5 adds independent JWT validation in all three services. Keep direct ports private.
 
 ## Phase 2 gateway and REST clients
 
@@ -17,7 +17,14 @@ Account Service uses `GATEWAY_URL` for KYC. The gateway reads
 as origins without trailing slashes. Transaction Service uses `ACCOUNT_SERVICE_URL`
 directly for internal posting. Both service clients use Spring HTTP interfaces.
 The gateway does not route `/internal/**`. Keep ports 8081–8083 private.
-Authentication and authorization are planned for Phase 3.
+Each application imports `BankingSecurity` from the shared `security` module.
+Public banking routes require a signed access token from `KEYCLOAK_ISSUER`
+(default `http://localhost:8180/realms/nexabank`) with `NEXABANK_AUDIENCE`
+(default `nexabank-api`), subject and expiration. Spring Security retrieves
+the signing keys from the realm's certs endpoint. The gateway forwards the
+validated bearer token, including on the Account Service round trip for KYC.
+Realm roles become ROLE_ authorities. Business role checks and resource
+ownership are pending. Any authenticated API user can currently access all banking routes.
 
 ## What Phase 1 delivers
 
@@ -61,19 +68,100 @@ Design points worth reading in the code:
 - Docker with Compose
 - Postman (or curl)
 
-## Run it
+## Phase 3.1 local setup
+
+Keep the existing SQL Server running on localhost:1433. On this workstation
+it is the independent Docker container `mssql-local` with `customer_db`,
+`account_db` and `transaction_db`. Keep the existing Spring database
+credentials in your IDE or environment. Compose does not manage this container.
+
+On a fresh checkout, copy `.env.example` to `.env` once and fill in two
+different random passwords. Preserve any existing `.env`.
+
+```powershell
+docker compose up -d --wait
+docker compose ps
+```
+
+Open [Keycloak Admin Console](http://localhost:8180/admin/) using
+`KC_BOOTSTRAP_ADMIN_USERNAME` and `KC_BOOTSTRAP_ADMIN_PASSWORD` from `.env`.
+This is a local development server. Only the master realm is expected
+on a fresh installation. Create the `nexabank` realm separately.
+PostgreSQL is internal to Compose. The named volume persists identity data
+across `docker compose down` and subsequent starts. Bootstrap credentials
+apply on first initialization. Editing the file does not reset existing passwords.
+
+Only for machines **without** SQL Server on 1433, set `MSSQL_SA_PASSWORD`
+in `.env` and run the optional stack with
+`docker compose -f docker-compose.yml -f docker-compose.sqlserver.yml up -d`.
+This provisions the three banking databases. Use the same file pair for shutdown.
+
+### Local employee test users
+
+In the `nexabank` realm, create the non-composite realm roles listed below.
+With the local bootstrap administrator available, run
+`./scripts/provision-local-employees.ps1` from PowerShell 7.
+The script saves generated passwords and Keycloak IDs in the ignored `.env`.
+Rerunning it checks existing mappings without resetting passwords. It refuses
+to adopt users whose IDs are missing from the local configuration.
+
+| Username | Application role | Password variable |
+| --- | --- | --- |
+| priya | KYC_OFFICER | NEXABANK_PRIYA_PASSWORD |
+| ravi | BANK_TELLER | NEXABANK_RAVI_PASSWORD |
+| anjali | BANK_MANAGER | NEXABANK_ANJALI_PASSWORD |
+| bankadmin | ADMIN | NEXABANK_BANKADMIN_PASSWORD |
+
+These identities have no banking customer records. The application ADMIN
+role grants no Keycloak administration privileges.
+
+### Internal transfer authentication
+
+After creating the local realm, run `./scripts/provision-local-posting.ps1`
+from PowerShell 7 at the repository root. This creates a confidential
+`transaction-service` client with only the client credentials grant and a
+dedicated `account-posting` audience. Its generated secret is saved in the
+ignored `.env`. Existing clients are never overwritten.
+
+Set **TRANSACTION_CLIENT_SECRET** in the Transaction Service run configuration
+only. Gradle does not automatically read `.env`. For a second checkout on
+the same machine, use the existing secret for the same realm. To launch from
+PowerShell in the configured checkout:
+
+```powershell
+$env:TRANSACTION_CLIENT_SECRET = (Get-Content .env | ConvertFrom-StringData).TRANSACTION_CLIENT_SECRET
+.\gradlew.bat :backend:transaction-service:bootRun
+```
+
+Account Service accepts internal POSTs only with the posting audience and
+`azp=transaction-service`. It rejects ordinary customer tokens. Transaction
+Service caches its own short-lived token and invalidates it on 401/403.
+Authentication outages leave transfers pending for a retry with the same
+idempotency key. Use HTTPS outside the local environment.
+
+## Local IntelliJ credentials
+
+Run `./scripts/setup-local-config.ps1` in PowerShell from the repository root.
+It creates blank files under `$HOME/NexaBank_Config` outside Git. All checkouts
+for this Windows user share the files. Rerunning preserves existing files.
+Edit only these local copies. The tracked files in `config/templates` must stay blank.
+
+| File | Value to fill in | IntelliJ run configurations |
+| --- | --- | --- |
+| `database.env` | Existing SQL Server password in `MSSQL_SA_PASSWORD` | Customer, Account, Transaction |
+| `transaction.env` | Existing Keycloak client secret in `TRANSACTION_CLIENT_SECRET` | Transaction only |
+
+In **Run → Edit Configurations → Environment variables**, browse for the files.
+Select both for Transaction Service. The gateway needs neither file.
+Keep the repository's ignored `.env` for Docker Compose and provisioning.
+If the local Keycloak client already exists, copy its secret from that original
+`.env` or from the client's Credentials tab. No new realm or database is needed.
+
+## Run the banking services
 
 ```bash
-# 1. Configure the database password (git-ignored)
-cp .env.example .env        # then edit MSSQL_SA_PASSWORD
-
-# 2. Start SQL Server and create the three databases
-docker compose up -d
-
-# 3. Export the password for the services (bash/zsh)
-set -a; source .env; set +a
-
-# 4. Start the services, one terminal each
+# Set MSSQL_SA_PASSWORD for each service using your existing SQL Server credentials.
+# Start one application per terminal. On Windows use .\gradlew.bat instead of ./gradlew.
 ./gradlew :backend:customer-service:bootRun
 ./gradlew :backend:account-service:bootRun
 ./gradlew :backend:transaction-service:bootRun
@@ -84,12 +172,20 @@ Flyway creates each service's tables on first start. The SQL Server image is x86
 
 ## Verify it
 
-For Phase 2, set all three Postman collection variables (`customerUrl`,
-`accountUrl`, `transactionUrl`) to `http://localhost:8080` before running.
-Check `GET /actuator/health` on 8080 and confirm that
-`POST /internal/v1/accounts/transfers` on 8080 returns 404.
-
-Import `docs/api-documentation/nexabank-phase1.postman_collection.json` into Postman and run the collection in order. Each request has assertions; a green run proves the workflow, idempotent replay, rejection of a reused key, insufficient-funds handling, and final balances.
+Restart all four applications. Without a token, verify that GET requests to
+`/api/v1/customers/{id}` on 8081, `/api/v1/accounts/{id}` on 8082 and
+`/api/v1/transfers/{id}` on 8083 return 401. Public health checks remain available.
+Import
+`docs/api-documentation/nexabank-gateway.postman_collection.json`.
+Use the public `nexabank-postman` client with standard flow, S256 PKCE,
+the exact Postman callback URL and a dedicated audience mapper adding
+`nexabank-api` to access tokens. Select Use Token after login.
+On port 8080 check health without credentials (200), then request
+`GET /api/v1/customers/{existing-id}` with No Auth (401) and inherited
+OAuth (200). Internal posting at `/internal/v1/accounts/transfers` is
+blocked (401 anonymously, 403 with a valid token). The banking workflow
+creates synthetic records and moves test funds. The Phase 1 collection
+uses direct service ports and does not verify gateway security.
 
 Run the unit tests:
 
