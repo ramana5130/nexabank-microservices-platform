@@ -91,7 +91,7 @@ now requires an initiating customer ID. The public transfer body is unchanged.
 
 Transaction Service uses the customer's JWT for gateway lookups of
 `/api/v1/customers/me` and the source account (`OWNERSHIP_TIMEOUT` defaults
-to 3s per request). A foreign source returns 404 before transfer creation
+to 10s per request). A foreign source returns 404 before transfer creation
 or replay. The recipient may be a different customer. Only the initiator
 can read `GET /api/v1/transfers/{id}`. Account Service authenticates the
 posting service separately and checks the stored source owner before
@@ -109,6 +109,49 @@ as Asha with one frozen and one active INR account. Keep the source frozen.
 The test writes a FAILED transfer without moving funds and checks the replay
 and retrieval. Switch to Ram, confirm UserInfo, and run steps 5–6 (both 404).
 Use the banking workflow for successful transfers between active accounts.
+
+### Diagnosing transfer timeouts
+
+In Postman, copy the **response** header `X-Correlation-ID`. Each service
+propagates the same ID on synchronous business calls. By default each request
+gets a new UUID. An optional incoming ID must match `[a-zA-Z0-9._-]{1,64}`.
+Use a fresh trace ID for each attempt. Keep the original **Idempotency-Key**
+and JSON payload when retrying a transfer.
+
+From PowerShell in the project root, replace the example ID and search all
+four service logs. The results include operation names, status or transport
+failure, and elapsed milliseconds. Downstream timings include nested calls.
+
+```powershell
+$traceId = 'paste-response-id-here'
+Select-String -Path .\build\local-logs\*.log -SimpleMatch "correlationId=$traceId "
+```
+
+| Environment variable | Default | Request |
+|---|---|---|
+| GATEWAY_CONNECT_TIMEOUT | 2s | Gateway connection |
+| GATEWAY_CUSTOMER_TIMEOUT | 5s | Gateway to Customer |
+| CUSTOMER_SERVICE_TIMEOUT | 6s | Account to customer lookup via gateway |
+| GATEWAY_ACCOUNT_TIMEOUT | 9s | Gateway to Account |
+| OWNERSHIP_TIMEOUT | 10s | Each Transaction ownership lookup via gateway |
+| POSTING_TOKEN_TIMEOUT | 3s | Keycloak client credentials on token cache miss |
+| ACCOUNT_SERVICE_TIMEOUT | 5s | Transaction to internal Account posting |
+| GATEWAY_TRANSFER_TIMEOUT | 32s | Gateway to Transaction |
+
+These are local per-call limits. The transfer route allows 10 + 10 + 3 + 5
+seconds plus 4 seconds for processing. Nested calls run within their parent's
+wait. Scheduling, database delays and token contention can still exhaust
+the outer budget. Set overrides before launching the services and measure
+latency under load before choosing production values.
+
+- 503 with "Ownership lookup unavailable" occurs before this attempt creates
+  or posts a transfer. Look for `resolve-initiator`, `verify-source`, or
+  `resolve-account-owner` and the first failure in the trace.
+- 503 with PENDING means the posting outcome has not been confirmed.
+  Check `posting-token` and `post-transfer`.
+- 504 means the gateway stopped waiting. The transfer could still finish.
+  Check the stored result or replay the exact transfer with the same caller
+  and key. Never generate a new key to resolve an uncertain payment.
 
 For a read-only role check, request Asha's linked profile as
 `asha.phase2` (200) and `bankadmin` (403). For a write permission check

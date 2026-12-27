@@ -31,7 +31,8 @@ class PostingTokenProviderTest {
         });
         server.start();
         try {
-            var provider = new PostingTokenProvider("http://127.0.0.1:" + server.getAddress().getPort(), "test");
+            var provider = new PostingTokenProvider("http://127.0.0.1:" + server.getAddress().getPort(), "test",
+                    java.time.Duration.ofSeconds(5));
             assertEquals("token-1", provider.token());
             assertEquals("token-1", provider.token());
             provider.invalidate();

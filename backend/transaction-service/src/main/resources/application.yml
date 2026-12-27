@@ -28,12 +28,14 @@ spring:
       enabled: true
 
 clients:
+  posting-token:
+    timeout: ${POSTING_TOKEN_TIMEOUT:3s}
   ownership:
     base-url: ${GATEWAY_URL:http://localhost:8080}
-    timeout: ${OWNERSHIP_TIMEOUT:3s}
+    timeout: ${OWNERSHIP_TIMEOUT:10s}
   account:
     base-url: ${ACCOUNT_SERVICE_URL:http://localhost:8082}
-    timeout: ${ACCOUNT_SERVICE_TIMEOUT:3s}
+    timeout: ${ACCOUNT_SERVICE_TIMEOUT:5s}
 
 management:
   endpoints:

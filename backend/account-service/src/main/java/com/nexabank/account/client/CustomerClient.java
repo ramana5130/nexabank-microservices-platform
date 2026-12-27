@@ -1,12 +1,11 @@
 package com.nexabank.account.client;
 
 import com.nexabank.account.common.BusinessException;
-import java.net.http.HttpClient;
+import com.nexabank.security.DownstreamHttp;
 import java.time.Duration;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
@@ -25,10 +24,7 @@ public class CustomerClient {
 
     public CustomerClient(@Value("${clients.customer.base-url}") String baseUrl,
             @Value("${clients.customer.timeout}") Duration timeout) {
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(timeout);
-        this.client = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory).build();
+        this.client = DownstreamHttp.builder("resolve-account-owner", timeout).baseUrl(baseUrl).build();
     }
 
     public CustomerSnapshot getCurrentCustomer() {

@@ -3,6 +3,8 @@ package com.nexabank.transaction.client;
 import static org.junit.jupiter.api.Assertions.*;
 
 import com.nexabank.transaction.common.BusinessException;
+import com.nexabank.security.DownstreamHttp;
+import org.slf4j.MDC;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
@@ -67,6 +69,28 @@ class OwnershipClientTest {
     void rejectsForeignAccountEvenIfReturnedByGateway() {
         respondWithOwner(UUID.randomUUID());
         assertEquals(404, assertThrows(BusinessException.class, () -> client.requireOwnedSource(source)).getStatus().value());
+    }
+
+    @Test
+    void slowLookupPropagatesCorrelationAndReturns503() {
+        var trace = new java.util.concurrent.atomic.AtomicReference<String>();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        server.createContext("/api/v1/customers/me", exchange -> {
+            try (exchange) {
+                trace.set(exchange.getRequestHeaders().getFirst(DownstreamHttp.HEADER));
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        var impatient = new OwnershipClient("http://127.0.0.1:" + server.getAddress().getPort(), Duration.ofMillis(500));
+        try (var ignored = MDC.putCloseable(DownstreamHttp.HEADER, "test-lookup")) {
+            var error = assertThrows(BusinessException.class, () -> impatient.requireOwnedSource(source));
+            assertEquals(503, error.getStatus().value());
+            assertEquals("test-lookup", trace.get());
+        } finally {
+            release.countDown();
+        }
     }
 
     @Test

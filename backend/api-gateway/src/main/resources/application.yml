@@ -13,6 +13,12 @@ spring:
           issuer-uri: ${KEYCLOAK_ISSUER:http://localhost:8180/realms/nexabank}
           jwk-set-uri: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}/protocol/openid-connect/certs
           audiences: ${NEXABANK_AUDIENCE:nexabank-api}
+gateway:
+  timeouts:
+    connect: ${GATEWAY_CONNECT_TIMEOUT:2s}
+    customers: ${GATEWAY_CUSTOMER_TIMEOUT:5s}
+    accounts: ${GATEWAY_ACCOUNT_TIMEOUT:9s}
+    transfers: ${GATEWAY_TRANSFER_TIMEOUT:32s}
 routes:
   customers: ${CUSTOMER_SERVICE_URL:http://localhost:8081}
   accounts: ${ACCOUNT_SERVICE_URL:http://localhost:8082}

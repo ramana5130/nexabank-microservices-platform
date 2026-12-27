@@ -2,12 +2,11 @@ package com.nexabank.transaction.client;
 
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.nexabank.transaction.common.BusinessException;
-import java.net.http.HttpClient;
+import com.nexabank.security.DownstreamHttp;
 import java.time.Duration;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.security.oauth2.server.resource.authentication.JwtAuthenticationToken;
 import org.springframework.stereotype.Component;
@@ -18,29 +17,29 @@ import org.springframework.web.client.RestClientException;
 /** User-token lookups only. Internal postings use AccountClient's separate service token. */
 @Component
 public class OwnershipClient {
-    private final RestClient gateway;
+    private final RestClient customer;
+    private final RestClient account;
 
     public OwnershipClient(@Value("${clients.ownership.base-url}") String baseUrl,
             @Value("${clients.ownership.timeout}") Duration timeout) {
-        var factory = new JdkClientHttpRequestFactory(HttpClient.newBuilder().connectTimeout(timeout).build());
-        factory.setReadTimeout(timeout);
-        gateway = RestClient.builder().baseUrl(baseUrl).requestFactory(factory).build();
+        customer = DownstreamHttp.builder("resolve-initiator", timeout).baseUrl(baseUrl).build();
+        account = DownstreamHttp.builder("verify-source", timeout).baseUrl(baseUrl).build();
     }
 
     public UUID currentCustomerId() {
-        return lookup("/api/v1/customers/me").customerId();
+        return lookup(customer, "/api/v1/customers/me").customerId();
     }
 
     public UUID requireOwnedSource(UUID sourceId) {
         UUID customerId = currentCustomerId();
-        Ownership source = lookup("/api/v1/accounts/" + sourceId);
+        Ownership source = lookup(account, "/api/v1/accounts/" + sourceId);
         if (!sourceId.equals(source.id()) || !customerId.equals(source.customerId())) {
             throw new BusinessException(HttpStatus.NOT_FOUND, "Account not found");
         }
         return customerId;
     }
 
-    private Ownership lookup(String path) {
+    private Ownership lookup(RestClient gateway, String path) {
         var authentication = SecurityContextHolder.getContext().getAuthentication();
         if (!(authentication instanceof JwtAuthenticationToken jwt) || !jwt.isAuthenticated()) {
             throw new BusinessException(HttpStatus.UNAUTHORIZED, "Authenticated customer required");

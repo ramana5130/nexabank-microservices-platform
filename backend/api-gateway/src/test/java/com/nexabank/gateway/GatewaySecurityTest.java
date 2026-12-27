@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.*;
 class GatewaySecurityTest {
     private static final String ISSUER = "https://issuer.example/realms/test";
     private static volatile String forwarded;
+    private static volatile String correlation;
     private static HttpServer stub;
     private static RSAKey key;
 
@@ -54,6 +55,7 @@ class GatewaySecurityTest {
         stub.createContext("/", exchange -> {
             try (exchange) {
                 forwarded = exchange.getRequestHeaders().getFirst("Authorization");
+                correlation = exchange.getRequestHeaders().getFirst("X-Correlation-ID");
                 exchange.sendResponseHeaders(204, -1);
             }
         });
@@ -98,6 +100,16 @@ class GatewaySecurityTest {
         try (var client = HttpClient.newHttpClient()) {
             return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }
+    }
+
+    @Test
+    void generatedCorrelationIdFlowsThroughGatewayAndSecurityErrors() throws Exception {
+        var response = get("/api/v1/customers/me", sign(claims(), key));
+        assertEquals(204, response.statusCode());
+        assertEquals(correlation, response.headers().firstValue("X-Correlation-ID").orElseThrow());
+        var denied = get("/api/v1/customers/me", null);
+        assertEquals(401, denied.statusCode());
+        assertNotEquals(correlation, denied.headers().firstValue("X-Correlation-ID").orElseThrow());
     }
 
     @ParameterizedTest

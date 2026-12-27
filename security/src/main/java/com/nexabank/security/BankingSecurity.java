@@ -27,6 +27,11 @@ import org.springframework.security.web.SecurityFilterChain;
 @Configuration
 public class BankingSecurity {
     @Bean
+    CorrelationFilter correlationFilter() {
+        return new CorrelationFilter();
+    }
+
+    @Bean
     CurrentUser currentUser(
             @Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String audience) {
         return new CurrentUser(audience);

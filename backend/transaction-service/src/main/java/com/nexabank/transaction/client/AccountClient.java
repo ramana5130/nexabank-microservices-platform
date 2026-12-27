@@ -1,12 +1,11 @@
 package com.nexabank.transaction.client;
 
 import java.math.BigDecimal;
-import java.net.http.HttpClient;
+import com.nexabank.security.DownstreamHttp;
 import java.time.Duration;
 import java.util.Map;
 import java.util.UUID;
 import org.springframework.beans.factory.annotation.Value;
-import org.springframework.http.client.JdkClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.HttpClientErrorException;
 import org.springframework.web.client.RestClient;
@@ -39,10 +38,7 @@ public class AccountClient {
     public AccountClient(@Value("${clients.account.base-url}") String baseUrl,
             @Value("${clients.account.timeout}") Duration timeout, PostingTokenProvider tokens) {
         this.tokens = tokens;
-        HttpClient httpClient = HttpClient.newBuilder().connectTimeout(timeout).build();
-        JdkClientHttpRequestFactory requestFactory = new JdkClientHttpRequestFactory(httpClient);
-        requestFactory.setReadTimeout(timeout);
-        RestClient rest = RestClient.builder().baseUrl(baseUrl).requestFactory(requestFactory)
+        RestClient rest = DownstreamHttp.builder("post-transfer", timeout).baseUrl(baseUrl)
                 .requestInitializer(request -> request.getHeaders().setBearerAuth(tokens.token())).build();
         this.client = HttpServiceProxyFactory.builderFor(RestClientAdapter.create(rest))
                 .build().createClient(AccountApi.class);
