@@ -186,6 +186,27 @@ If the local Keycloak client already exists, copy its secret from that original
 
 ## Run the banking services
 
+### Start all four on Windows
+
+Keep SQL Server and Keycloak running, fill in the two local files above,
+and set JAVA_HOME to JDK 21. Stop any individual IntelliJ runs occupying
+8080–8083. From a PowerShell terminal at the checkout root, run
+
+```powershell
+.\scripts\start-local.ps1
+```
+
+Gradle builds the executable jars once. The launcher waits for each
+`/actuator/health` to report UP before starting the next process, in order
+Customer → Account → Transaction → Gateway. Logs are under `build/local-logs`.
+Keep the terminal open. Ctrl+C terminates the launched JVMs in reverse order,
+so finish any active transfers first. A startup failure also stops this run.
+Use `-CheckOnly` to stop automatically after verification or
+`-TimeoutSeconds 300` to allow five minutes per service. Health checks
+do not verify an authenticated login or transfer.
+
+### Run individually
+
 ```bash
 # Set MSSQL_SA_PASSWORD for each service using your existing SQL Server credentials.
 # Start one application per terminal. On Windows use .\gradlew.bat instead of ./gradlew.
