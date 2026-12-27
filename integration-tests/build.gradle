@@ -1,0 +1,29 @@
+plugins { id 'java' }
+
+repositories { mavenCentral() }
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+sourceSets { e2e }
+dependencies {
+    e2eImplementation platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
+    e2eImplementation 'org.junit.jupiter:junit-jupiter'
+    e2eImplementation 'org.springframework.security:spring-security-oauth2-jose'
+    e2eImplementation 'tools.jackson.core:jackson-databind'
+    e2eRuntimeOnly 'com.microsoft.sqlserver:mssql-jdbc'
+    e2eRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+tasks.register('e2eTest', Test) {
+    group = 'verification'
+    description = 'Run the banking workflow on disposable SQL Server with four local services'
+    testClassesDirs = sourceSets.e2e.output.classesDirs
+    classpath = sourceSets.e2e.runtimeClasspath
+    useJUnitPlatform()
+    outputs.upToDateWhen { false }
+    testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
+    project(':backend').subprojects.each { service ->
+        def jarTask = service.tasks.named('bootJar')
+        dependsOn jarTask
+        systemProperty service.name, jarTask.get().archiveFile.get().asFile.absolutePath
+    }
+}

@@ -1,0 +1,156 @@
+package com.nexabank.e2e;
+
+import java.net.URI;
+import java.net.http.*;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.*;
+import org.junit.jupiter.api.*;
+import tools.jackson.databind.*;
+import static org.junit.jupiter.api.Assertions.*;
+
+@TestInstance(TestInstance.Lifecycle.PER_CLASS)
+class BankingWorkflowTest {
+    private final ObjectMapper json = new ObjectMapper();
+    private BankStack bank;
+    private String asha, ram, teller, officer, manager;
+    private static final String POSTING = "/internal/v1/accounts/transfers";
+
+    @BeforeAll void start() throws Exception {
+        bank = new BankStack();
+        bank.start();
+        asha = user("asha", "CUSTOMER");
+        ram = user("ram", "CUSTOMER");
+        teller = user("ravi", "BANK_TELLER");
+        officer = user("priya", "KYC_OFFICER");
+        manager = user("anjali", "BANK_MANAGER");
+    }
+
+    @AfterAll void stop() throws Exception { if (bank != null) bank.close(); }
+
+    private String user(String name, String role) {
+        return bank.auth.jwt(name, "nexabank-api", "postman", role);
+    }
+
+    private JsonNode call(String token, String method, String path, Object body, int status) throws Exception {
+        return send(token, method, path, body, null, status);
+    }
+
+    private JsonNode send(String token, String method, String path, Object body, String key, int... statuses)
+            throws Exception {
+        String trace = UUID.randomUUID().toString();
+        var builder = HttpRequest.newBuilder(URI.create((path.equals(POSTING) ? bank.accounts() : bank.api()) + path))
+                .timeout(Duration.ofSeconds(45)).header("Content-Type", "application/json")
+                .header("X-Correlation-ID", trace);
+        if (token != null) builder.header("Authorization", "Bearer " + token);
+        if (key != null) builder.header("Idempotency-Key", key);
+        var request = builder.method(method, body == null ? HttpRequest.BodyPublishers.noBody()
+                : HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body))).build();
+        var response = bank.http.send(request, HttpResponse.BodyHandlers.ofString());
+        assertTrue(Arrays.stream(statuses).anyMatch(s -> s == response.statusCode()),
+                () -> method + " " + path + " expected " + Arrays.toString(statuses) + " got "
+                        + response.statusCode() + " " + response.body() + " trace " + trace);
+        if (response.statusCode() < 300)
+            assertEquals(trace, response.headers().firstValue("X-Correlation-ID").orElse(""));
+        return json.readTree(response.body());
+    }
+
+    @Test void separatesStaffAndServicePermissions() throws Exception {
+        call(null, "GET", "/customers/me", null, 401);
+        call(teller, "GET", "/customers/me", null, 403);
+        call(manager, "POST", "/transfers", Map.of(), 403);
+        call(asha, "POST", POSTING, Map.of(), 401);
+        call(bank.auth.jwt("svc", "account-posting", "other", ""), "POST", POSTING, Map.of(), 403);
+    }
+
+    private String register(String token, String name) throws Exception {
+        var profile = new HashMap<String,String>(Map.of("firstName", name, "lastName", "Test",
+                "email", name + "@example.com", "dateOfBirth", "1995-08-15"));
+        String id = call(token, "POST", "/customers", profile, 201).get("id").asString();
+        profile.put("email", name + "2@example.com");
+        call(token, "POST", "/customers", profile, 409);
+        assertEquals(id, call(token, "GET", "/customers/me", null, 200).get("customerId").asString());
+        return id;
+    }
+
+    private String open(String token, String id) throws Exception {
+        var request = Map.of("customerId", id, "accountType", "SAVINGS", "currency", "INR");
+        call(token, "POST", "/accounts", request, 422);
+        var decision = Map.of("status", "VERIFIED", "reason", "Test verification");
+        String kyc = "/customers/" + id + "/kyc";
+        call(teller, "PATCH", kyc, decision, 403);
+        call(officer, "PATCH", kyc, decision, 200);
+        return call(token, "POST", "/accounts", request, 201).get("id").asString();
+    }
+
+    private JsonNode transfer(String token, String key, String from, String to, int amount, int... statuses)
+            throws Exception {
+        return send(token, "POST", "/transfers", Map.of("sourceAccountId", from, "targetAccountId", to,
+                "amount", amount, "currency", "INR"), key, statuses);
+    }
+
+    private void balance(String token, String id, int expected) throws Exception {
+        var value = call(token, "GET", "/accounts/" + id, null, 200).get("balance").decimalValue();
+        assertEquals(expected, value.intValueExact());
+    }
+
+    @Test void verifiesOwnershipAndExactlyOncePosting() throws Exception {
+        String owner = register(asha, "Asha");
+        String other = register(ram, "Ram");
+        call(ram, "GET", "/customers/" + owner, null, 404);
+        String a = open(asha, owner);
+        String b = open(ram, other);
+        call(ram, "GET", "/accounts/" + a, null, 404);
+        call(ram, "GET", "/accounts?customerId=" + owner, null, 404);
+        call(ram, "POST", "/accounts", Map.of("customerId", owner, "accountType", "SAVINGS", "currency", "INR"), 403);
+        String deposits = "/accounts/" + a + "/deposits";
+        call(asha, "POST", deposits, Map.of("amount", 1000), 403);
+        call(teller, "POST", deposits, Map.of("amount", 1000), 200);
+        transfer(ram, "unauthorized", a, b, 100, 404);
+
+        bank.auth.delayNextGrant();
+        var failure = transfer(asha, "shared", a, b, 250, 503);
+        assertTrue(failure.get("detail").asString().contains("PENDING"));
+        balance(asha, a, 1000);
+        balance(ram, b, 0);
+        var recovered = transfer(asha, "shared", a, b, 250, 200);
+        String id = recovered.get("id").asString();
+        assertTrue(failure.get("detail").asString().contains(id));
+        assertEquals("COMPLETED", recovered.get("status").asString());
+        call(asha, "GET", "/transfers/" + id, null, 200);
+        call(ram, "GET", "/transfers/" + id, null, 404);
+        transfer(asha, "shared", a, b, 251, 422);
+        var reverse = transfer(ram, "shared", b, a, 50, 201);
+        assertNotEquals(id, reverse.get("id").asString());
+        assertEquals("COMPLETED", reverse.get("status").asString());
+
+        try (var pool = Executors.newVirtualThreadPerTaskExecutor()) {
+            var gate = new CyclicBarrier(3);
+            List<Future<JsonNode>> attempts = new ArrayList<>();
+            for (int i = 0; i < 3; i++) attempts.add(pool.submit(() -> {
+                gate.await(10, TimeUnit.SECONDS);
+                return transfer(asha, "race", a, b, 100, 200, 201, 503);
+            }));
+            for (var attempt : attempts) attempt.get();
+            var replay = transfer(asha, "race", a, b, 100, 200);
+            assertEquals("COMPLETED", replay.get("status").asString());
+            for (var attempt : attempts) {
+                var result = attempt.get();
+                if (result.has("id")) assertEquals(replay.get("id"), result.get("id"));
+                else assertTrue(result.get("detail").asString().contains(replay.get("id").asString()));
+            }
+        }
+        call(manager, "POST", "/accounts/" + b + "/freeze", null, 200);
+        assertEquals("FAILED", transfer(asha, "frozen", a, b, 10, 201).get("status").asString());
+        balance(asha, a, 700);
+        balance(ram, b, 300);
+        try (var db = bank.connect("transaction_db"); var sql = db.createStatement();
+             var rows = sql.executeQuery("SELECT COUNT(*), COUNT(initiating_customer_id), "
+                     + "(SELECT COUNT(*) FROM account_db.dbo.processed_transfers) FROM transfers")) {
+            assertTrue(rows.next());
+            assertEquals(4, rows.getInt(1));
+            assertEquals(4, rows.getInt(2));
+            assertEquals(3, rows.getInt(3));
+        }
+    }
+}

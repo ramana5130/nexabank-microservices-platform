@@ -13,6 +13,7 @@ import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
@@ -98,7 +99,14 @@ public class TransferService {
             throw new BusinessException(HttpStatus.SERVICE_UNAVAILABLE,
                     "Transfer " + transfer.getId() + " is PENDING; retry with the same Idempotency-Key");
         }
-        return transfers.save(transfer);
+        try {
+            return transfers.save(transfer);
+        } catch (OptimisticLockingFailureException conflict) {
+            // A simultaneous replay may have already recorded the same posting outcome.
+            return transfers.findByIdAndInitiatingCustomerId(transfer.getId(), transfer.getInitiatingCustomerId())
+                    .filter(saved -> saved.getStatus() == transfer.getStatus())
+                    .orElseThrow(() -> conflict);
+        }
     }
 
     private static void validateKey(String key) {

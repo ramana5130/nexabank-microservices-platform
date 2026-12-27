@@ -26,6 +26,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.http.HttpStatus;
 
 @ExtendWith(MockitoExtension.class)
@@ -54,6 +55,29 @@ class TransferServiceTest {
     private void stubNewTransfer() {
         when(ownership.requireOwnedSource(source)).thenReturn(owner);
         when(repository.saveAndFlush(any(Transfer.class))).thenAnswer(inv -> inv.getArgument(0));
+    }
+
+    @Test
+    void simultaneousReplayReturnsAlreadySavedOutcome() {
+        var pending = new Transfer(owner, KEY, source, target, AMOUNT, "INR");
+        when(ownership.requireOwnedSource(source)).thenReturn(owner);
+        when(repository.findByInitiatingCustomerIdAndIdempotencyKey(owner, KEY)).thenReturn(Optional.of(pending));
+        when(repository.save(pending)).thenThrow(new OptimisticLockingFailureException("stale version"));
+        when(repository.findByIdAndInitiatingCustomerId(pending.getId(), owner)).thenReturn(Optional.of(pending));
+
+        var result = service.create(KEY, source, target, AMOUNT, "INR");
+
+        assertThat(result.replayed()).isTrue();
+        assertThat(result.transfer().getStatus()).isEqualTo(TransferStatus.COMPLETED);
+        verify(accountClient).postTransfer(pending.getId(), owner, source, target, AMOUNT, "INR");
+    }
+
+    @Test
+    void missingOutcomeCannotBeTreatedAsSuccessfulReplay() {
+        stubNewTransfer();
+        when(repository.save(any(Transfer.class))).thenThrow(new OptimisticLockingFailureException("stale version"));
+        assertThatThrownBy(() -> service.create(KEY, source, target, AMOUNT, "INR"))
+                .isInstanceOf(OptimisticLockingFailureException.class);
     }
 
     @Test

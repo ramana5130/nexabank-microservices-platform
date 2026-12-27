@@ -49,6 +49,29 @@
       "name": "Gateway health"
     },
     {
+      "name": "3.7.5 - Trace current customer (read only)",
+      "request": {
+        "method": "GET",
+        "url": "{{customerUrl}}/api/v1/customers/me",
+        "header": [{"key": "X-Correlation-ID", "value": "{{trace375}}"}]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {"type": "text/javascript", "exec": [
+            "pm.variables.set('trace375', pm.variables.replaceIn('{{$guid}}'));"
+          ]}
+        },
+        {
+          "listen": "test",
+          "script": {"type": "text/javascript", "exec": [
+            "pm.test('Linked customer', () => pm.response.to.have.status(200));",
+            "pm.test('Trace returned', () => pm.expect(pm.response.headers.get('X-Correlation-ID')).to.eql(pm.variables.get('trace375')));"
+          ]}
+        }
+      ]
+    },
+    {
       "name": "Customer ownership - read only",
       "item": [
         {
