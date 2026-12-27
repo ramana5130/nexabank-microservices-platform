@@ -39,22 +39,29 @@ public class AccountService {
      */
     public Account open(UUID customerId, AccountType type, String currency) {
         validateCurrency(currency);
-        CustomerClient.CustomerSnapshot customer = customerClient.getCustomer(customerId);
+        var customer = customerClient.getCurrentCustomer();
+        if (!customer.customerId().equals(customerId)) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Cannot open an account for another customer");
+        }
         if (!"VERIFIED".equals(customer.kycStatus())) {
             throw new BusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "Customer KYC must be VERIFIED before an account can be opened");
         }
-        return accounts.save(new Account(customerId, type, currency, nextAccountNumber()));
+        return accounts.save(new Account(customer.customerId(), type, currency, nextAccountNumber()));
     }
 
-    @Transactional(readOnly = true)
     public Account get(UUID id) {
-        return findOrThrow(id);
+        UUID owner = customerClient.getCurrentCustomer().customerId();
+        return accounts.findByIdAndCustomerId(id, owner)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Account not found"));
     }
 
-    @Transactional(readOnly = true)
     public List<Account> listForCustomer(UUID customerId) {
-        return accounts.findByCustomerId(customerId);
+        UUID owner = customerClient.getCurrentCustomer().customerId();
+        if (!owner.equals(customerId)) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "Customer not found");
+        }
+        return accounts.findByCustomerId(owner);
     }
 
     @Transactional

@@ -20,10 +20,13 @@ import com.nexabank.account.repository.AccountRepository;
 import com.nexabank.account.repository.ProcessedTransferRepository;
 import com.nexabank.account.service.AccountService.PostingResult;
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -53,10 +56,11 @@ class AccountServiceTest {
         return account;
     }
 
-    @Test
-    void openRequiresVerifiedKyc() {
+    @ParameterizedTest
+    @ValueSource(strings = {"PENDING", "REJECTED"})
+    void openRequiresVerifiedKyc(String kyc) {
         UUID customerId = UUID.randomUUID();
-        when(customerClient.getCustomer(customerId)).thenReturn(new CustomerSnapshot(customerId, "PENDING"));
+        when(customerClient.getCurrentCustomer()).thenReturn(new CustomerSnapshot(customerId, kyc));
 
         assertThatThrownBy(() -> service.open(customerId, AccountType.SAVINGS, "INR"))
                 .isInstanceOf(BusinessException.class)
@@ -67,15 +71,70 @@ class AccountServiceTest {
     @Test
     void openCreatesActiveAccountWithZeroBalance() {
         UUID customerId = UUID.randomUUID();
-        when(customerClient.getCustomer(customerId)).thenReturn(new CustomerSnapshot(customerId, "VERIFIED"));
+        when(customerClient.getCurrentCustomer()).thenReturn(new CustomerSnapshot(customerId, "VERIFIED"));
         when(accounts.existsByAccountNumber(anyString())).thenReturn(false);
         when(accounts.save(any(Account.class))).thenAnswer(inv -> inv.getArgument(0));
 
         Account account = service.open(customerId, AccountType.CURRENT, "INR");
 
+        assertThat(account.getCustomerId()).isEqualTo(customerId);
         assertThat(account.getStatus()).isEqualTo(AccountStatus.ACTIVE);
         assertThat(account.getBalance()).isEqualByComparingTo("0");
         assertThat(account.getAccountNumber()).hasSize(12);
+    }
+
+    @Test
+    void ramCannotOpenOrListAshasAccountsEvenBeforeKycCheck() {
+        UUID asha = UUID.randomUUID();
+        when(customerClient.getCurrentCustomer()).thenReturn(new CustomerSnapshot(UUID.randomUUID(), "REJECTED"));
+        assertThatThrownBy(() -> service.open(asha, AccountType.SAVINGS, "INR"))
+                .isInstanceOf(BusinessException.class).extracting("status").isEqualTo(HttpStatus.FORBIDDEN);
+        assertThatThrownBy(() -> service.listForCustomer(asha))
+                .isInstanceOf(BusinessException.class).extracting("status").isEqualTo(HttpStatus.NOT_FOUND);
+        verifyNoInteractions(accounts);
+    }
+
+    @Test
+    void ownerCanReadAndListFrozenAccount() {
+        Account account = fundedAccount("000000000001", "10");
+        account.freeze();
+        UUID owner = account.getCustomerId();
+        when(customerClient.getCurrentCustomer()).thenReturn(new CustomerSnapshot(owner, "VERIFIED"));
+        when(accounts.findByIdAndCustomerId(account.getId(), owner)).thenReturn(Optional.of(account));
+        when(accounts.findByCustomerId(owner)).thenReturn(List.of(account));
+        assertThat(service.get(account.getId())).isSameAs(account);
+        assertThat(service.listForCustomer(owner)).containsExactly(account);
+    }
+
+    @Test
+    void foreignOrMissingAccountNeverFallsBackToUnscopedLookup() {
+        UUID ram = UUID.randomUUID();
+        UUID id = UUID.randomUUID();
+        when(customerClient.getCurrentCustomer()).thenReturn(new CustomerSnapshot(ram, "VERIFIED"));
+        assertThatThrownBy(() -> service.get(id)).isInstanceOf(BusinessException.class)
+                .hasMessage("Account not found").extracting("status").isEqualTo(HttpStatus.NOT_FOUND);
+        verify(accounts).findByIdAndCustomerId(id, ram);
+        verify(accounts, never()).findById(any());
+    }
+
+    @Test
+    void unavailableIdentityStopsEveryCustomerOperation() {
+        UUID id = UUID.randomUUID();
+        var error = new BusinessException(HttpStatus.SERVICE_UNAVAILABLE, "Unavailable");
+        when(customerClient.getCurrentCustomer()).thenThrow(error);
+        assertThatThrownBy(() -> service.get(id)).isSameAs(error);
+        assertThatThrownBy(() -> service.listForCustomer(id)).isSameAs(error);
+        assertThatThrownBy(() -> service.open(id, AccountType.CURRENT, "INR")).isSameAs(error);
+        verifyNoInteractions(accounts);
+    }
+
+    @Test
+    void staffOperationsDoNotResolveEmployeeAsCustomer() {
+        Account account = fundedAccount("000000000001", "10");
+        when(accounts.findById(account.getId())).thenReturn(Optional.of(account));
+        assertThat(service.deposit(account.getId(), BigDecimal.ONE).getBalance()).isEqualByComparingTo("11");
+        assertThat(service.freeze(account.getId()).getStatus()).isEqualTo(AccountStatus.FROZEN);
+        verifyNoInteractions(customerClient);
     }
 
     @Test

@@ -67,7 +67,23 @@ as `asha.phase2` (200), then switch to `ram.g` for step 3 (404).
 Verify each login with UserInfo. These requests leave the banking workflow's
 `customerId` variable unchanged.
 
-**Account and transfer ownership checks are still pending.** Use synthetic data only.
+### Phase 3.7.3 — Account ownership
+
+Account Service forwards the authenticated JWT to `GET /api/v1/customers/me`
+via the gateway before accessing account data. Individual reads query by
+account ID and resolved owner. Missing and other customers' accounts both
+return 404. Owners can still view frozen accounts. Listing another customer's
+accounts returns 404. Opening an account for another customer returns 403.
+Opening your own requires VERIFIED KYC (otherwise 422). Identity lookup
+failures stop the request before any account query or write.
+
+Run Postman's **Account ownership - read only** folder manually. Use
+`asha.phase2` for steps 1–3 (200, needs an existing account), then switch
+to `ram.g` and verify UserInfo before steps 4–5 (404). The folder stores
+`ownerCustomerId` and `ownerAccountId` separately from the banking workflow.
+Teller deposits and manager freezes retain their separate role checks.
+
+**Transfer ownership checks are still pending.** Use synthetic data only.
 
 For a read-only role check, request Asha's linked profile as
 `asha.phase2` (200) and `bankadmin` (403). For a write permission check
@@ -94,7 +110,7 @@ flowchart LR
     G --> C[Customer Service :8081]
     G --> A[Account Service :8082]
     G --> T[Transaction Service :8083]
-    A -- "KYC check" --> G
+    A -- "Customer identity and KYC" --> G
     T -- "post transfer (REST)" --> A
     C --- CDB[(customer_db)]
     A --- ADB[(account_db)]

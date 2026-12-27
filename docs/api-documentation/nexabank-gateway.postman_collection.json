@@ -90,6 +90,122 @@
       ]
     },
     {
+      "name": "Account ownership - read only",
+      "item": [
+        {
+          "name": "1. Resolve Asha (CUSTOMER)",
+          "request": {
+            "method": "GET",
+            "url": "{{customerUrl}}/api/v1/customers/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('ownerAccountId');",
+                  "pm.collectionVariables.unset('ownerCustomerId');",
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const customer = pm.response.json().customerId;",
+                  "  pm.expect(customer).to.be.a('string').and.not.empty;",
+                  "  pm.collectionVariables.set('ownerCustomerId', customer);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. List Asha's accounts (Asha)",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts?customerId={{ownerCustomerId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('ownerAccountId');",
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const accounts = pm.response.json();",
+                  "  pm.expect(accounts).to.be.an('array').and.not.empty;",
+                  "  accounts.forEach(a => pm.expect(a.customerId).to.eql(pm.collectionVariables.get('ownerCustomerId')));",
+                  "  pm.collectionVariables.set('ownerAccountId', accounts[0].id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Read own account (Asha)",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts/{{ownerAccountId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().customerId).to.eql(pm.collectionVariables.get('ownerCustomerId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Switch to Ram - Asha's account hidden",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts/{{ownerAccountId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. List Asha's accounts (Ram)",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts?customerId={{ownerCustomerId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Banking workflow - creates test data",
       "item": [
         {
