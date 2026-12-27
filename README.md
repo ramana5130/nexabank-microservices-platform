@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 3.5 adds independent JWT validation in all three services. Keep direct ports private.
+> **Status:** Phase 3.6 enforces banking roles at the gateway and each service. Keep direct ports private.
 
 ## Phase 2 gateway and REST clients
 
@@ -23,8 +23,35 @@ Public banking routes require a signed access token from `KEYCLOAK_ISSUER`
 (default `nexabank-api`), subject and expiration. Spring Security retrieves
 the signing keys from the realm's certs endpoint. The gateway forwards the
 validated bearer token, including on the Account Service round trip for KYC.
-Realm roles become ROLE_ authorities. Business role checks and resource
-ownership are pending. Any authenticated API user can currently access all banking routes.
+Realm roles become `ROLE_` authorities.
+
+## Phase 3.6 banking permissions
+
+| Operation | Permitted realm roles |
+| --- | --- |
+| Register customer | CUSTOMER, BANK_TELLER |
+| Read customer profile (including account opening KYC lookup) | CUSTOMER, KYC_OFFICER, BANK_TELLER, BANK_MANAGER |
+| Verify or reject KYC | KYC_OFFICER |
+| Open, list or read accounts | CUSTOMER |
+| Deposit | BANK_TELLER |
+| Freeze | BANK_MANAGER |
+| Create or read a transfer | CUSTOMER |
+
+Any listed role is sufficient. ADMIN has no automatic banking privileges.
+Unlisted operations are denied. Missing or invalid tokens return 401 and
+valid API tokens lacking the required role return 403. Service-only posting
+uses a separate policy. **Ownership enforcement is still pending.** Customers
+can currently access other customers' records by ID. Use synthetic data only.
+
+For a read-only role check, request an existing customer's profile as
+`asha.phase2` (200) and `bankadmin` (403). For a write permission check
+without changing data, PATCH `/api/v1/customers/{id}/kyc` with JSON `{}`.
+Expect 403 as Asha and request validation failure (400) as `priya`.
+Repeat on ports 8080 and 8081. Verify the selected identity with UserInfo.
+
+Run the Postman banking workflow manually in order. Use `asha.phase2`
+for steps 1–2, 4–5 and 7–12, `priya` for step 3 and `ravi` for step 6.
+Switch the collection token before each change of role.
 
 ## What Phase 1 delivers
 

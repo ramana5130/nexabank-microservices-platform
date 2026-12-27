@@ -50,7 +50,21 @@ public class BankingSecurity {
                 .authorizeHttpRequests(auth -> auth
                         .dispatcherTypeMatchers(DispatcherType.ERROR).permitAll()
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
-                        .requestMatchers("/api/v1/**").authenticated()
+                        .requestMatchers(HttpMethod.POST, "/api/v1/customers")
+                            .hasAnyRole("CUSTOMER", "BANK_TELLER")
+                        // Account opening relays the customer's token here for the KYC lookup.
+                        .requestMatchers(HttpMethod.GET, "/api/v1/customers/{id}")
+                            .hasAnyRole("CUSTOMER", "KYC_OFFICER", "BANK_TELLER", "BANK_MANAGER")
+                        .requestMatchers(HttpMethod.PATCH, "/api/v1/customers/{id}/kyc")
+                            .hasRole("KYC_OFFICER")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/accounts", "/api/v1/transfers")
+                            .hasRole("CUSTOMER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/accounts", "/api/v1/accounts/{id}",
+                                "/api/v1/transfers/{id}").hasRole("CUSTOMER")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/accounts/{id}/deposits")
+                            .hasRole("BANK_TELLER")
+                        .requestMatchers(HttpMethod.POST, "/api/v1/accounts/{id}/freeze")
+                            .hasRole("BANK_MANAGER")
                         .anyRequest().denyAll())
                 .build();
     }

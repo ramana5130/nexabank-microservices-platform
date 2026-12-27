@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "NexaBank - Gateway and Keycloak",
-    "description": "Run Keycloak UserInfo after OAuth login. The ordered banking workflow writes synthetic records and assumes pre-RBAC services. All banking routes use port 8080.",
+    "description": "Run Keycloak UserInfo after each OAuth login. Run the banking workflow manually in order using CUSTOMER except KYC_OFFICER for step 3 and BANK_TELLER for step 6. Switch the inherited token between roles. This writes synthetic records through port 8080.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -111,7 +111,7 @@
           }
         },
         {
-          "name": "3. Verify KYC",
+          "name": "3. Verify KYC [KYC_OFFICER]",
           "event": [
             {
               "listen": "test",
@@ -140,7 +140,7 @@
           }
         },
         {
-          "name": "4. Open account A",
+          "name": "4. Open account A [CUSTOMER]",
           "event": [
             {
               "listen": "test",
@@ -198,7 +198,7 @@
           }
         },
         {
-          "name": "6. Deposit 1000.00 into A",
+          "name": "6. Deposit 1000.00 into A [BANK_TELLER]",
           "event": [
             {
               "listen": "test",
@@ -226,7 +226,7 @@
           }
         },
         {
-          "name": "7. Transfer 250.00 from A to B",
+          "name": "7. Transfer 250.00 from A to B [CUSTOMER]",
           "event": [
             {
               "listen": "prerequest",

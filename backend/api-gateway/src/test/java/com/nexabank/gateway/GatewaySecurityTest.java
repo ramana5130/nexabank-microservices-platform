@@ -17,6 +17,8 @@ import java.time.Instant;
 import java.util.*;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -86,11 +88,57 @@ class GatewaySecurityTest {
     }
 
     private HttpResponse<String> get(String path, String token) throws Exception {
-        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+        return send("GET", path, token);
+    }
+
+    private HttpResponse<String> send(String method, String path, String token) throws Exception {
+        var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path))
+                .method(method, HttpRequest.BodyPublishers.noBody());
         if (token != null) request.header("Authorization", "Bearer " + token);
         try (var client = HttpClient.newHttpClient()) {
             return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
         }
+    }
+
+    @ParameterizedTest
+    @CsvSource({
+            "POST, customers, CUSTOMER BANK_TELLER",
+            "GET, customers/42, CUSTOMER KYC_OFFICER BANK_TELLER BANK_MANAGER",
+            "PATCH, customers/42/kyc, KYC_OFFICER",
+            "POST, accounts, CUSTOMER",
+            "GET, accounts?customerId=42, CUSTOMER",
+            "GET, accounts/42, CUSTOMER",
+            "POST, accounts/42/deposits, BANK_TELLER",
+            "POST, accounts/42/freeze, BANK_MANAGER",
+            "POST, transfers, CUSTOMER",
+            "GET, transfers/42, CUSTOMER",
+            "GET, accounts/42/freeze, NONE",
+            "POST, accounts/42/unknown, NONE"
+    })
+    void enforcesRolesBeforeForwarding(String method, String route, String allowed) throws Exception {
+        String path = "/api/v1/" + route;
+        assertEquals(401, send(method, path, null).statusCode());
+        for (String role : List.of("CUSTOMER", "KYC_OFFICER", "BANK_TELLER", "BANK_MANAGER", "ADMIN", "offline_access")) {
+            String token = sign(claims().claim("realm_access", Map.of("roles", List.of(role))), key);
+            forwarded = null;
+            var response = send(method, path, token);
+            if (List.of(allowed.split(" ")).contains(role)) {
+                assertEquals(204, response.statusCode(), role);
+                assertEquals("Bearer " + token, forwarded);
+            } else {
+                assertEquals(403, response.statusCode(), role);
+                assertNull(forwarded, role);
+            }
+        }
+    }
+
+    @Test
+    void usesAllRealmRolesButDoesNotTreatScopesAsRoles() throws Exception {
+        var customer = claims().claim("scope", "openid KYC_OFFICER").claim("realm_access", null);
+        String path = "/api/v1/customers/42/kyc";
+        assertEquals(403, send("PATCH", path, sign(customer, key)).statusCode());
+        var combined = claims().claim("realm_access", Map.of("roles", List.of("CUSTOMER", "KYC_OFFICER")));
+        assertEquals(204, send("PATCH", path, sign(combined, key)).statusCode());
     }
 
     @Test
