@@ -21,6 +21,9 @@ public class Transfer {
     @Version
     private Long version;
 
+    @Column(name = "initiating_customer_id", updatable = false)
+    private UUID initiatingCustomerId;
+
     @Column(name = "idempotency_key", nullable = false, updatable = false, length = 64)
     private String idempotencyKey;
 
@@ -53,9 +56,10 @@ public class Transfer {
         // for JPA
     }
 
-    public Transfer(String idempotencyKey, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
+    public Transfer(UUID initiatingCustomerId, String idempotencyKey, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
             String currency) {
         this.id = UUID.randomUUID();
+        this.initiatingCustomerId = java.util.Objects.requireNonNull(initiatingCustomerId);
         this.idempotencyKey = idempotencyKey;
         this.sourceAccountId = sourceAccountId;
         this.targetAccountId = targetAccountId;
@@ -80,6 +84,10 @@ public class Transfer {
 
     public UUID getId() {
         return id;
+    }
+
+    public UUID getInitiatingCustomerId() {
+        return initiatingCustomerId;
     }
 
     public String getIdempotencyKey() {

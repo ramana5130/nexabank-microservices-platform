@@ -142,11 +142,10 @@ class AccountServiceTest {
         Account source = fundedAccount("000000000001", "100.00");
         Account target = fundedAccount("000000000002", "5.00");
         UUID reference = UUID.randomUUID();
-        when(processedTransfers.existsById(reference)).thenReturn(false);
         when(accounts.findById(source.getId())).thenReturn(Optional.of(source));
         when(accounts.findById(target.getId())).thenReturn(Optional.of(target));
 
-        PostingResult result = service.postTransfer(reference, source.getId(), target.getId(),
+        PostingResult result = service.postTransfer(reference, source.getCustomerId(), source.getId(), target.getId(),
                 new BigDecimal("40.00"), "INR");
 
         assertThat(result.replayed()).isFalse();
@@ -160,11 +159,10 @@ class AccountServiceTest {
         Account source = fundedAccount("000000000001", "10.00");
         Account target = fundedAccount("000000000002", "0.00");
         UUID reference = UUID.randomUUID();
-        when(processedTransfers.existsById(reference)).thenReturn(false);
         when(accounts.findById(source.getId())).thenReturn(Optional.of(source));
         when(accounts.findById(target.getId())).thenReturn(Optional.of(target));
 
-        assertThatThrownBy(() -> service.postTransfer(reference, source.getId(), target.getId(),
+        assertThatThrownBy(() -> service.postTransfer(reference, source.getCustomerId(), source.getId(), target.getId(),
                 new BigDecimal("40.00"), "INR"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("status").isEqualTo(HttpStatus.UNPROCESSABLE_ENTITY);
@@ -177,12 +175,44 @@ class AccountServiceTest {
     @Test
     void replayedReferenceIsANoOp() {
         UUID reference = UUID.randomUUID();
-        when(processedTransfers.existsById(reference)).thenReturn(true);
-
-        PostingResult result = service.postTransfer(reference, UUID.randomUUID(), UUID.randomUUID(),
-                new BigDecimal("40.00"), "INR");
-
+        Account source = fundedAccount("000000000001", "10.00");
+        UUID target = UUID.randomUUID();
+        when(accounts.findById(source.getId())).thenReturn(Optional.of(source));
+        when(processedTransfers.findById(reference)).thenReturn(Optional.of(
+                new ProcessedTransfer(reference, source.getId(), target, BigDecimal.TEN, "INR")));
+        PostingResult result = service.postTransfer(reference, source.getCustomerId(), source.getId(), target,
+                new BigDecimal("10.00"), "INR");
         assertThat(result.replayed()).isTrue();
-        verifyNoInteractions(accounts);
+        assertThatThrownBy(() -> service.postTransfer(reference, source.getCustomerId(), source.getId(), target,
+                BigDecimal.ONE, "INR")).isInstanceOf(BusinessException.class)
+                .extracting("status").isEqualTo(HttpStatus.CONFLICT);
+        assertThat(source.getBalance()).isEqualByComparingTo("10");
+        verify(processedTransfers, never()).save(any());
+    }
+
+    @Test
+    void frozenRecipientDetailsStayPrivateAndNeitherBalanceChanges() {
+        Account source = fundedAccount("000000000001", "10");
+        Account target = fundedAccount("000000000002", "5");
+        target.freeze();
+        when(accounts.findById(source.getId())).thenReturn(Optional.of(source));
+        when(accounts.findById(target.getId())).thenReturn(Optional.of(target));
+        assertThatThrownBy(() -> service.postTransfer(UUID.randomUUID(), source.getCustomerId(),
+                source.getId(), target.getId(), BigDecimal.ONE, "INR"))
+                .isInstanceOf(BusinessException.class).hasMessage("Target account cannot receive transfers");
+        assertThat(source.getBalance()).isEqualByComparingTo("10");
+        assertThat(target.getBalance()).isEqualByComparingTo("5");
+        verify(processedTransfers, never()).save(any());
+    }
+
+    @Test
+    void internalPostingChecksOwnerBeforeReplayOrDebit() {
+        Account source = fundedAccount("000000000001", "10.00");
+        when(accounts.findById(source.getId())).thenReturn(Optional.of(source));
+        assertThatThrownBy(() -> service.postTransfer(UUID.randomUUID(), UUID.randomUUID(),
+                source.getId(), UUID.randomUUID(), BigDecimal.ONE, "INR"))
+                .isInstanceOf(BusinessException.class).extracting("status").isEqualTo(HttpStatus.NOT_FOUND);
+        verifyNoInteractions(processedTransfers);
+        assertThat(source.getBalance()).isEqualByComparingTo("10");
     }
 }

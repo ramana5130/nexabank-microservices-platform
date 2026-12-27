@@ -48,9 +48,9 @@ public class AccountClient {
                 .build().createClient(AccountApi.class);
     }
 
-    public void postTransfer(UUID reference, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
+    public void postTransfer(UUID reference, UUID initiatingCustomerId, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
             String currency) {
-        PostingRequest body = new PostingRequest(reference, sourceAccountId, targetAccountId, amount, currency);
+        PostingRequest body = new PostingRequest(reference, initiatingCustomerId, sourceAccountId, targetAccountId, amount, currency);
         try {
             client.postTransfer(body);
         } catch (HttpClientErrorException ex) {
@@ -80,7 +80,7 @@ public class AccountClient {
         return "Rejected by account service (HTTP " + ex.getStatusCode().value() + ")";
     }
 
-    public record PostingRequest(UUID reference, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
+    public record PostingRequest(UUID reference, UUID initiatingCustomerId, UUID sourceAccountId, UUID targetAccountId, BigDecimal amount,
             String currency) {
     }
 

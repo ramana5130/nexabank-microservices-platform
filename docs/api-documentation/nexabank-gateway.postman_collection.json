@@ -206,6 +206,211 @@
       ]
     },
     {
+      "name": "Transfer ownership - creates a FAILED test record",
+      "item": [
+        {
+          "name": "1. Asha - select frozen and active INR accounts",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts?customerId={{ownerCustomerId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "['frozenSource','activeTarget','ownershipKey','ownershipTransfer'].forEach(k => pm.collectionVariables.unset(k));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const accounts = pm.response.json();",
+                  "  const frozen = accounts.find(a => a.status === 'FROZEN' && a.currency === 'INR');",
+                  "  const active = accounts.find(a => a.status === 'ACTIVE' && a.currency === 'INR');",
+                  "  pm.expect(frozen).to.exist;",
+                  "  pm.expect(active).to.exist;",
+                  "  pm.collectionVariables.set('frozenSource', frozen.id);",
+                  "  pm.collectionVariables.set('activeTarget', active.id);",
+                  "  pm.collectionVariables.set('ownershipKey', pm.variables.replaceIn('{{$guid}}'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Asha - frozen source creates FAILED record",
+          "request": {
+            "method": "POST",
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{ownershipKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              },
+              "raw": "{\n  \"sourceAccountId\": \"{{frozenSource}}\",\n  \"targetAccountId\": \"{{activeTarget}}\",\n  \"amount\": 1,\n  \"currency\": \"INR\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().status).to.eql('FAILED');",
+                  "  pm.collectionVariables.set('ownershipTransfer', pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Asha - replay same key",
+          "request": {
+            "method": "POST",
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{ownershipKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              },
+              "raw": "{\n  \"sourceAccountId\": \"{{frozenSource}}\",\n  \"targetAccountId\": \"{{activeTarget}}\",\n  \"amount\": 1,\n  \"currency\": \"INR\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('FAILED');",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('ownershipTransfer'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Asha - read own transfer",
+          "request": {
+            "method": "GET",
+            "url": "{{transactionUrl}}/api/v1/transfers/{{ownershipTransfer}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('FAILED');",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('ownershipTransfer'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Switch to Ram - Asha's transfer is hidden",
+          "request": {
+            "method": "GET",
+            "url": "{{transactionUrl}}/api/v1/transfers/{{ownershipTransfer}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Ram - cannot replay Asha's source",
+          "request": {
+            "method": "POST",
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{ownershipKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              },
+              "raw": "{\n  \"sourceAccountId\": \"{{frozenSource}}\",\n  \"targetAccountId\": \"{{activeTarget}}\",\n  \"amount\": 1,\n  \"currency\": \"INR\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Banking workflow - creates test data",
       "item": [
         {

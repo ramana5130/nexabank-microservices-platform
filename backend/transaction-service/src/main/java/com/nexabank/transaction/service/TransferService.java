@@ -1,6 +1,7 @@
 package com.nexabank.transaction.service;
 
 import com.nexabank.transaction.client.AccountClient;
+import com.nexabank.transaction.client.OwnershipClient;
 import com.nexabank.transaction.client.AccountClient.PostingRejectedException;
 import com.nexabank.transaction.client.AccountClient.PostingUnavailableException;
 import com.nexabank.transaction.common.BusinessException;
@@ -28,10 +29,12 @@ public class TransferService {
 
     private final TransferRepository transfers;
     private final AccountClient accountClient;
+    private final OwnershipClient ownership;
 
-    public TransferService(TransferRepository transfers, AccountClient accountClient) {
+    public TransferService(TransferRepository transfers, AccountClient accountClient, OwnershipClient ownership) {
         this.transfers = transfers;
         this.accountClient = accountClient;
+        this.ownership = ownership;
     }
 
     public TransferResult create(String idempotencyKey, UUID sourceAccountId, UUID targetAccountId,
@@ -41,20 +44,25 @@ public class TransferService {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Source and target accounts must differ");
         }
 
+        UUID owner = ownership.requireOwnedSource(sourceAccountId);
+        if (transfers.existsByInitiatingCustomerIdIsNullAndIdempotencyKey(idempotencyKey)) {
+            throw new BusinessException(HttpStatus.CONFLICT, "Legacy transfer key reserved; reconcile before retrying");
+        }
         Transfer transfer;
         boolean replayed;
-        var existing = transfers.findByIdempotencyKey(idempotencyKey);
+        var existing = transfers.findByInitiatingCustomerIdAndIdempotencyKey(owner, idempotencyKey);
         if (existing.isPresent()) {
             transfer = existing.get();
             replayed = true;
         } else {
             try {
                 transfer = transfers.saveAndFlush(
-                        new Transfer(idempotencyKey, sourceAccountId, targetAccountId, amount, currency));
+                        new Transfer(owner, idempotencyKey, sourceAccountId, targetAccountId, amount, currency));
                 replayed = false;
             } catch (DataIntegrityViolationException ex) {
                 // A concurrent request with the same key won the insert; behave as a replay of that request.
-                transfer = transfers.findByIdempotencyKey(idempotencyKey).orElseThrow(() -> ex);
+                transfer = transfers.findByInitiatingCustomerIdAndIdempotencyKey(owner, idempotencyKey)
+                        .orElseThrow(() -> ex);
                 replayed = true;
             }
         }
@@ -69,7 +77,7 @@ public class TransferService {
     }
 
     public Transfer get(UUID id) {
-        return transfers.findById(id)
+        return transfers.findByIdAndInitiatingCustomerId(id, ownership.currentCustomerId())
                 .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Transfer not found"));
     }
 
@@ -78,7 +86,7 @@ public class TransferService {
 
     private Transfer execute(Transfer transfer) {
         try {
-            accountClient.postTransfer(transfer.getId(), transfer.getSourceAccountId(),
+            accountClient.postTransfer(transfer.getId(), transfer.getInitiatingCustomerId(), transfer.getSourceAccountId(),
                     transfer.getTargetAccountId(), transfer.getAmount(), transfer.getCurrency());
             transfer.markCompleted();
         } catch (PostingRejectedException ex) {

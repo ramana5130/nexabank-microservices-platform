@@ -28,6 +28,9 @@ spring:
       enabled: true
 
 clients:
+  ownership:
+    base-url: ${GATEWAY_URL:http://localhost:8080}
+    timeout: ${OWNERSHIP_TIMEOUT:3s}
   account:
     base-url: ${ACCOUNT_SERVICE_URL:http://localhost:8082}
     timeout: ${ACCOUNT_SERVICE_TIMEOUT:3s}

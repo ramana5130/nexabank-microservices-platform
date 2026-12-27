@@ -85,18 +85,28 @@ public class AccountService {
      * reference is a no-op that reports {@code replayed = true}.
      */
     @Transactional
-    public PostingResult postTransfer(UUID reference, UUID sourceId, UUID targetId, BigDecimal amount,
+    public PostingResult postTransfer(UUID reference, UUID initiatingCustomerId, UUID sourceId, UUID targetId, BigDecimal amount,
             String currency) {
-        if (processedTransfers.existsById(reference)) {
+        Account source = findOrThrow(sourceId);
+        if (!source.getCustomerId().equals(initiatingCustomerId)) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "Account not found");
+        }
+        var existing = processedTransfers.findById(reference);
+        if (existing.isPresent()) {
+            if (!existing.get().matches(sourceId, targetId, amount, currency)) {
+                throw new BusinessException(HttpStatus.CONFLICT, "Posting reference mismatch");
+            }
             return new PostingResult(reference, true);
         }
         if (sourceId.equals(targetId)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Source and target accounts must differ");
         }
-        Account source = findOrThrow(sourceId);
         Account target = findOrThrow(targetId);
         requireActive(source);
-        requireActive(target);
+        // Transfer failure reasons are visible to the sender.
+        if (!target.isActive()) {
+            throw new BusinessException(HttpStatus.UNPROCESSABLE_ENTITY, "Target account cannot receive transfers");
+        }
         if (!source.getCurrency().equals(currency) || !target.getCurrency().equals(currency)) {
             throw new BusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "Transfer currency must match both account currencies");

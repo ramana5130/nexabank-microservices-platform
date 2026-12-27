@@ -50,6 +50,11 @@ public class ProcessedTransfer {
         this.processedAt = Instant.now();
     }
 
+    public boolean matches(UUID source, UUID target, BigDecimal value, String code) {
+        return sourceAccountId.equals(source) && targetAccountId.equals(target)
+                && amount.compareTo(value) == 0 && currency.equals(code);
+    }
+
     public UUID getReference() {
         return reference;
     }

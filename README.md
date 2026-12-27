@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 3.6 enforces banking roles at the gateway and each service. Keep direct ports private.
+> **Status:** Phase 3.7.4 adds transfer ownership and customer-scoped retries. Keep direct ports private.
 
 ## Phase 2 gateway and REST clients
 
@@ -12,10 +12,10 @@ idempotency key and returns relative Location headers. A timeout returns 504
 and a connection failure returns 502. Retry uncertain transfers using the
 original key and body. Do not automatically retry deposits.
 
-Account Service uses `GATEWAY_URL` for KYC. The gateway reads
+Account and Transaction services use `GATEWAY_URL` for ownership checks. The gateway reads
 `CUSTOMER_SERVICE_URL`, `ACCOUNT_SERVICE_URL` and `TRANSACTION_SERVICE_URL`
 as origins without trailing slashes. Transaction Service uses `ACCOUNT_SERVICE_URL`
-directly for internal posting. Both service clients use Spring HTTP interfaces.
+directly for internal posting.
 The gateway does not route `/internal/**`. Keep ports 8081–8083 private.
 Each application imports `BankingSecurity` from the shared `security` module.
 Public banking routes require a signed access token from `KEYCLOAK_ISSUER`
@@ -83,7 +83,32 @@ to `ram.g` and verify UserInfo before steps 4–5 (404). The folder stores
 `ownerCustomerId` and `ownerAccountId` separately from the banking workflow.
 Teller deposits and manager freezes retain their separate role checks.
 
-**Transfer ownership checks are still pending.** Use synthetic data only.
+### Phase 3.7.4 — Transfer ownership
+
+Use synthetic data only. Stop the old services before upgrading, then start
+Account Service before Transaction Service. The internal posting contract
+now requires an initiating customer ID. The public transfer body is unchanged.
+
+Transaction Service uses the customer's JWT for gateway lookups of
+`/api/v1/customers/me` and the source account (`OWNERSHIP_TIMEOUT` defaults
+to 3s per request). A foreign source returns 404 before transfer creation
+or replay. The recipient may be a different customer. Only the initiator
+can read `GET /api/v1/transfers/{id}`. Account Service authenticates the
+posting service separately and checks the stored source owner before
+crediting or debiting. It accepts replays only for matching posting details.
+
+Flyway V2 in transaction_db preserves pre-upgrade rows with a NULL initiator.
+They return 404 and their keys remain reserved globally (409). Reconcile
+old pending payments against processed_transfers by reference before upgrade.
+Never resubmit an uncertain payment with a fresh key. New keys are unique
+per initiating customer. Retry with the same identity, key and payload.
+
+For manual verification, run step 1 of **Account ownership - read only**
+as Asha to set `ownerCustomerId`. In **Transfer ownership**, run steps 1–4
+as Asha with one frozen and one active INR account. Keep the source frozen.
+The test writes a FAILED transfer without moving funds and checks the replay
+and retrieval. Switch to Ram, confirm UserInfo, and run steps 5–6 (both 404).
+Use the banking workflow for successful transfers between active accounts.
 
 For a read-only role check, request Asha's linked profile as
 `asha.phase2` (200) and `bankadmin` (403). For a write permission check

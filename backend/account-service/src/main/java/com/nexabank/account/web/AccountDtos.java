@@ -31,6 +31,7 @@ public final class AccountDtos {
     /** Internal contract used by Transaction Service. Not exposed through the public gateway. */
     public record TransferPostingRequest(
             @NotNull UUID reference,
+            @NotNull UUID initiatingCustomerId,
             @NotNull UUID sourceAccountId,
             @NotNull UUID targetAccountId,
             @NotNull @DecimalMin(value = "0.01", message = "must be at least 0.01")
