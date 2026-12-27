@@ -103,6 +103,7 @@ class GatewaySecurityTest {
     @ParameterizedTest
     @CsvSource({
             "POST, customers, CUSTOMER BANK_TELLER",
+            "GET, customers/me, CUSTOMER",
             "GET, customers/42, CUSTOMER KYC_OFFICER BANK_TELLER BANK_MANAGER",
             "PATCH, customers/42/kyc, KYC_OFFICER",
             "POST, accounts, CUSTOMER",

@@ -9,4 +9,8 @@ dependencies {
     api platform(org.springframework.boot.gradle.plugin.SpringBootPlugin.BOM_COORDINATES)
     api 'org.springframework.boot:spring-boot-starter-security-oauth2-resource-server'
     compileOnly 'jakarta.servlet:jakarta.servlet-api'
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
+
+test { useJUnitPlatform() }

@@ -1,5 +1,6 @@
 package com.nexabank.customer.domain;
 
+import com.nexabank.security.AuthenticatedIdentity;
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.EnumType;
@@ -60,6 +61,15 @@ public class Customer {
     }
 
     public Customer(String firstName, String lastName, String email, String phone, LocalDate dateOfBirth) {
+        this(firstName, lastName, email, phone, dateOfBirth, null);
+    }
+
+    public Customer(String firstName, String lastName, String email, String phone, LocalDate dateOfBirth,
+            AuthenticatedIdentity identity) {
+        if (identity != null) {
+            this.identityIssuer = identity.issuer();
+            this.identitySubject = identity.subject();
+        }
         this.id = UUID.randomUUID();
         this.firstName = firstName;
         this.lastName = lastName;
@@ -69,6 +79,11 @@ public class Customer {
         this.kycStatus = KycStatus.PENDING;
         this.createdAt = Instant.now();
         this.updatedAt = this.createdAt;
+    }
+
+    public boolean belongsTo(AuthenticatedIdentity identity) {
+        // SQL Server string equality can ignore trailing spaces even with a binary collation.
+        return identity.issuer().equals(identityIssuer) && identity.subject().equals(identitySubject);
     }
 
     public void applyKycDecision(KycStatus decision, String reason) {

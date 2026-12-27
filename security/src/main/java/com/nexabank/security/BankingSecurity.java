@@ -27,6 +27,12 @@ import org.springframework.security.web.SecurityFilterChain;
 @Configuration
 public class BankingSecurity {
     @Bean
+    CurrentUser currentUser(
+            @Value("${spring.security.oauth2.resourceserver.jwt.audiences}") String audience) {
+        return new CurrentUser(audience);
+    }
+
+    @Bean
     JwtDecoder decoder(
             @Value("${spring.security.oauth2.resourceserver.jwt.issuer-uri}") String issuer,
             @Value("${spring.security.oauth2.resourceserver.jwt.jwk-set-uri}") String keys,
@@ -52,6 +58,7 @@ public class BankingSecurity {
                         .requestMatchers(HttpMethod.GET, "/actuator/health").permitAll()
                         .requestMatchers(HttpMethod.POST, "/api/v1/customers")
                             .hasAnyRole("CUSTOMER", "BANK_TELLER")
+                        .requestMatchers(HttpMethod.GET, "/api/v1/customers/me").hasRole("CUSTOMER")
                         // Account opening relays the customer's token here for the KYC lookup.
                         .requestMatchers(HttpMethod.GET, "/api/v1/customers/{id}")
                             .hasAnyRole("CUSTOMER", "KYC_OFFICER", "BANK_TELLER", "BANK_MANAGER")

@@ -40,16 +40,42 @@ Realm roles become `ROLE_` authorities.
 Any listed role is sufficient. ADMIN has no automatic banking privileges.
 Unlisted operations are denied. Missing or invalid tokens return 401 and
 valid API tokens lacking the required role return 403. Service-only posting
-uses a separate policy. **Ownership enforcement is still pending.** Customers
-can currently access other customers' records by ID. Use synthetic data only.
+uses a separate policy.
 
-For a read-only role check, request an existing customer's profile as
+Phase 3.7.1 adds the shared `CurrentUser` bean. After JWT validation,
+`currentUser.identity()` returns the exact issuer and subject for customer
+lookup. `currentUser.hasRole("CUSTOMER")` checks the mapped Spring authority.
+Both methods reject internal account-posting tokens. The bean reads the
+current request's security context on every call and stores no user data.
+Run `.\gradlew.bat :security:test` to check this behavior.
+
+### Phase 3.7.2 — Customer ownership
+
+With a CUSTOMER token, `GET /api/v1/customers/me` returns only `customerId`
+and `kycStatus` for the exact JWT issuer and subject. An unlinked login
+receives 404. A customer reading `GET /api/v1/customers/{id}` receives
+404 for both unknown IDs and other customers. Teller, KYC officer and
+manager roles retain profile access by ID. Staff-only tokens receive 403 on /me.
+
+Self-registration stores the validated identity once. A second registration
+returns 409. A BANK_TELLER registration always leaves both identity columns
+empty, even when the teller also has CUSTOMER. KYC approval does not link
+an identity. Never link by email alone.
+
+In Postman's **Customer ownership - read only** folder run steps 1 and 2
+as `asha.phase2` (200), then switch to `ram.g` for step 3 (404).
+Verify each login with UserInfo. These requests leave the banking workflow's
+`customerId` variable unchanged.
+
+**Account and transfer ownership checks are still pending.** Use synthetic data only.
+
+For a read-only role check, request Asha's linked profile as
 `asha.phase2` (200) and `bankadmin` (403). For a write permission check
 without changing data, PATCH `/api/v1/customers/{id}/kyc` with JSON `{}`.
 Expect 403 as Asha and request validation failure (400) as `priya`.
 Repeat on ports 8080 and 8081. Verify the selected identity with UserInfo.
 
-Run the Postman banking workflow manually in order. Use `asha.phase2`
+Run the Postman banking workflow manually in order. Use a fresh, unlinked CUSTOMER login
 for steps 1–2, 4–5 and 7–12, `priya` for step 3 and `ravi` for step 6.
 Switch the collection token before each change of role.
 

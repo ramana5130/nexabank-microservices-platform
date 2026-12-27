@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "NexaBank - Gateway and Keycloak",
-    "description": "Run Keycloak UserInfo after each OAuth login. Run the banking workflow manually in order using CUSTOMER except KYC_OFFICER for step 3 and BANK_TELLER for step 6. Switch the inherited token between roles. This writes synthetic records through port 8080.",
+    "description": "Check UserInfo after switching tokens. For read-only tests use the Customer ownership folder. For the banking workflow start with a new unlinked CUSTOMER, switch to KYC_OFFICER for step 3 and BANK_TELLER for step 6, and use the same customer for the remaining steps. This writes synthetic records through port 8080.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -49,6 +49,47 @@
       "name": "Gateway health"
     },
     {
+      "name": "Customer ownership - read only",
+      "item": [
+        {
+          "name": "1. Resolve my customer ID (Asha)",
+          "request": { "method": "GET", "url": "{{customerUrl}}/api/v1/customers/me" },
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.collectionVariables.unset('ownershipCustomerId');",
+              "pm.test('Linked customer', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const me = pm.response.json();",
+              "  pm.expect(me).to.have.all.keys('customerId', 'kycStatus');",
+              "  pm.collectionVariables.set('ownershipCustomerId', me.customerId);",
+              "});"
+            ] } }
+          ]
+        },
+        {
+          "name": "2. Read own profile (Asha)",
+          "request": { "method": "GET", "url": "{{customerUrl}}/api/v1/customers/{{ownershipCustomerId}}" },
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('Own profile', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('ownershipCustomerId'));",
+              "});"
+            ] } }
+          ]
+        },
+        {
+          "name": "3. Switch to Ram - same profile is hidden",
+          "request": { "method": "GET", "url": "{{customerUrl}}/api/v1/customers/{{ownershipCustomerId}}" },
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('Other profile hidden', () => pm.response.to.have.status(404));"
+            ] } }
+          ]
+        }
+      ]
+    },
+    {
       "name": "Banking workflow - creates test data",
       "item": [
         {
@@ -62,7 +103,7 @@
                   "pm.test('201 Created', () => pm.response.to.have.status(201));",
                   "const body = pm.response.json();",
                   "pm.test('KYC starts PENDING', () => pm.expect(body.kycStatus).to.eql('PENDING'));",
-                  "pm.collectionVariables.set('customerId', body.id);"
+                  "if (pm.response.code === 201) pm.collectionVariables.set('customerId', body.id);"
                 ]
               }
             }

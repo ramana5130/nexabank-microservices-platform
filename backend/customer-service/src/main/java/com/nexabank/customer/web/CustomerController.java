@@ -1,6 +1,7 @@
 package com.nexabank.customer.web;
 
 import com.nexabank.customer.domain.Customer;
+import com.nexabank.customer.domain.KycStatus;
 import com.nexabank.customer.service.CustomerService;
 import com.nexabank.customer.web.CustomerDtos.CustomerResponse;
 import com.nexabank.customer.web.CustomerDtos.KycDecisionRequest;
@@ -37,6 +38,14 @@ public class CustomerController {
                 .buildAndExpand(customer.getId())
                 .toUri();
         return ResponseEntity.created(location).body(CustomerResponse.from(customer));
+    }
+
+    public record CurrentCustomer(UUID customerId, KycStatus kycStatus) {}
+
+    @GetMapping("/me")
+    public CurrentCustomer me() {
+        Customer customer = service.me();
+        return new CurrentCustomer(customer.getId(), customer.getKycStatus());
     }
 
     @GetMapping("/{id}")
