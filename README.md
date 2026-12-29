@@ -317,6 +317,32 @@ to enable Ledger. Its listener records each completed transfer as a journal
 with an equal debit and credit in one database transaction. Ledger has no
 public routes and never modifies account balances.
 
+### Daily Docker start and stop on Windows
+
+Once the existing containers are provisioned, open Docker Desktop in Linux
+container mode. In the IntelliJ PowerShell terminal at the repository root run
+
+```powershell
+.\scripts\docker-local.ps1 start
+.\scripts\start-local.ps1
+```
+
+At the end of the day finish any transfers, then press Ctrl+C in the
+application launcher and wait for it to exit. Run
+
+```powershell
+.\scripts\docker-local.ps1 stop
+```
+
+Use `.\scripts\docker-local.ps1 status` anytime or append `-WhatIf` to
+preview a stop. The script targets the `desktop-linux` context and the
+existing `mssql-local`, Keycloak database, Keycloak, Kafka and Kafbat UI
+containers by name. It leaves Docker Desktop running and preserves containers
+and volumes. Startup checks SQL connectivity, Docker health and the UI on
+port 8090. A blank Health column in status means Docker has no built-in
+health check for that container. Use `start -TimeoutSeconds 300` for a slow
+startup. New machines and renamed Compose projects need initial setup first.
+
 ### Start all five on Windows
 
 Keep SQL Server and Keycloak running, fill in the two local files above,
