@@ -2,6 +2,15 @@ server:
   port: 8083
 
 spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 3000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
   application:
     name: transaction-service
   security:
@@ -26,6 +35,10 @@ spring:
   threads:
     virtual:
       enabled: true
+
+nexabank:
+  events:
+    enabled: ${KAFKA_EVENTS_ENABLED:false}
 
 clients:
   posting-token:

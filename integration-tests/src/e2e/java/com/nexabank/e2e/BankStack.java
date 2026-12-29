@@ -14,6 +14,8 @@ final class BankStack implements AutoCloseable {
     private final List<Process> processes = new ArrayList<>();
     private final Map<String, String> urls = new LinkedHashMap<>();
     private String container;
+    private String broker;
+    String bootstrap;
     private String jdbc;
     final TestIssuer auth = new TestIssuer();
     final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(2)).build();
@@ -42,6 +44,20 @@ final class BankStack implements AutoCloseable {
     }
 
     void start() throws Exception {
+        if (Boolean.getBoolean("withKafka")) {
+            try (var socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+                bootstrap = "127.0.0.1:" + socket.getLocalPort();
+            }
+            broker = docker("run", "--pull=never", "--rm", "-d", "-p", bootstrap + ":9092",
+                    "-e", "KAFKA_NODE_ID=1", "-e", "KAFKA_PROCESS_ROLES=broker,controller",
+                    "-e", "KAFKA_CONTROLLER_QUORUM_VOTERS=1@localhost:9093",
+                    "-e", "KAFKA_CONTROLLER_LISTENER_NAMES=CONTROLLER",
+                    "-e", "KAFKA_LISTENERS=PLAINTEXT://:9092,CONTROLLER://:9093",
+                    "-e", "KAFKA_ADVERTISED_LISTENERS=PLAINTEXT://" + bootstrap,
+                    "-e", "KAFKA_LISTENER_SECURITY_PROTOCOL_MAP=CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT",
+                    "-e", "KAFKA_AUTO_CREATE_TOPICS_ENABLE=false", "-e", "KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR=1",
+                    "-e", "KAFKA_HEAP_OPTS=-Xms128m -Xmx384m", "apache/kafka:4.1.1");
+        }
         container = docker("run", "--pull=never", "--rm", "-d", "-p", "127.0.0.1::1433",
                 "-e", "ACCEPT_EULA=Y", "-e", "MSSQL_SA_PASSWORD", "-e", "MSSQL_PID=Developer",
                 "mcr.microsoft.com/mssql/server:2022-latest");
@@ -104,7 +120,13 @@ final class BankStack implements AutoCloseable {
         env.put("ACCOUNT_SERVICE_URL", accounts());
         env.put("CUSTOMER_SERVICE_URL", urls.get("customer-service"));
         env.put("TRANSACTION_SERVICE_URL", urls.get("transaction-service"));
-        if (name.equals("transaction-service")) env.put("TRANSACTION_CLIENT_SECRET", auth.secret);
+        if (name.equals("transaction-service")) {
+            env.put("TRANSACTION_CLIENT_SECRET", auth.secret);
+            if (bootstrap != null) {
+                env.put("KAFKA_EVENTS_ENABLED", "true");
+                env.put("KAFKA_BOOTSTRAP_SERVERS", bootstrap);
+            }
+        }
         if (name.endsWith("-service")) {
             env.put("DB_URL", jdbc + ";databaseName=" + database(name));
             env.put("MSSQL_SA_PASSWORD", password);
@@ -119,7 +141,11 @@ final class BankStack implements AutoCloseable {
         } finally {
             auth.close();
             http.shutdownNow();
-            if (container != null) docker("rm", "-f", container);
+            try {
+                if (container != null) docker("rm", "-f", container);
+            } finally {
+                if (broker != null) docker("rm", "-f", broker);
+            }
         }
     }
 }

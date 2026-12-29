@@ -31,8 +31,11 @@ public class TransferService {
     private final TransferRepository transfers;
     private final AccountClient accountClient;
     private final OwnershipClient ownership;
+    private final TransferOutcome outcome;
 
-    public TransferService(TransferRepository transfers, AccountClient accountClient, OwnershipClient ownership) {
+    public TransferService(TransferRepository transfers, AccountClient accountClient, OwnershipClient ownership,
+            TransferOutcome outcome) {
+        this.outcome = outcome;
         this.transfers = transfers;
         this.accountClient = accountClient;
         this.ownership = ownership;
@@ -100,7 +103,7 @@ public class TransferService {
                     "Transfer " + transfer.getId() + " is PENDING; retry with the same Idempotency-Key");
         }
         try {
-            return transfers.save(transfer);
+            return outcome.save(transfer);
         } catch (OptimisticLockingFailureException conflict) {
             // A simultaneous replay may have already recorded the same posting outcome.
             return transfers.findByIdAndInitiatingCustomerId(transfer.getId(), transfer.getInitiatingCustomerId())

@@ -6,6 +6,8 @@ import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import tools.jackson.databind.*;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -151,6 +153,49 @@ class BankingWorkflowTest {
             assertEquals(4, rows.getInt(1));
             assertEquals(4, rows.getInt(2));
             assertEquals(3, rows.getInt(3));
+        }
+        verifyEvents();
+    }
+
+    private void verifyEvents() throws Exception {
+        Map<String, JsonNode> expected = new HashMap<>();
+        try (var db = bank.connect("transaction_db"); var sql = db.createStatement();
+             var rows = sql.executeQuery("""
+                     SELECT t.id, t.status, o.payload FROM transfers t
+                     JOIN transfer_outbox o ON t.id = o.transfer_id
+                     """)) {
+            while (rows.next()) {
+                String id = rows.getString(1).toLowerCase(Locale.ROOT);
+                var event = json.readTree(rows.getString(3));
+                assertEquals(id, event.get("transferId").asString());
+                assertEquals("COMPLETED".equals(rows.getString(2)) ? "TransferCompleted" : "TransferFailed",
+                        event.get("eventType").asString());
+                assertEquals(1, event.get("eventVersion").asInt());
+                UUID.fromString(event.get("eventId").asString());
+                UUID.fromString(event.get("correlationId").asString());
+                assertFalse(event.has("idempotencyKey"));
+                expected.put(id, event);
+            }
+        }
+        assertEquals(4, expected.size());
+        if (bank.bootstrap == null) return;
+        try (var consumer = new KafkaConsumer<String, String>(Map.of(
+                "bootstrap.servers", bank.bootstrap, "group.id", "verify-events",
+                "auto.offset.reset", "earliest", "enable.auto.commit", false),
+                new StringDeserializer(), new StringDeserializer())) {
+            consumer.subscribe(List.of("nexabank.transfers.completed", "nexabank.transfers.failed"));
+            long deadline = System.nanoTime() + Duration.ofSeconds(45).toNanos();
+            Set<String> received = new HashSet<>();
+            while (received.size() < expected.size() && System.nanoTime() < deadline) {
+                for (var record : consumer.poll(Duration.ofSeconds(1))) {
+                    var event = json.readTree(record.value());
+                    assertEquals(expected.get(record.key()), event);
+                    assertEquals(event.get("eventType").asString().equals("TransferCompleted")
+                            ? "nexabank.transfers.completed" : "nexabank.transfers.failed", record.topic());
+                    received.add(record.key());
+                }
+            }
+            assertEquals(expected.keySet(), received);
         }
     }
 }

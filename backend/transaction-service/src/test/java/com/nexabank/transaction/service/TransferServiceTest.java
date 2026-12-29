@@ -44,6 +44,9 @@ class TransferServiceTest {
     @Mock
     OwnershipClient ownership;
 
+    @Mock
+    TransferOutcome outcome;
+
     private final UUID owner = UUID.randomUUID();
 
     @InjectMocks
@@ -62,7 +65,7 @@ class TransferServiceTest {
         var pending = new Transfer(owner, KEY, source, target, AMOUNT, "INR");
         when(ownership.requireOwnedSource(source)).thenReturn(owner);
         when(repository.findByInitiatingCustomerIdAndIdempotencyKey(owner, KEY)).thenReturn(Optional.of(pending));
-        when(repository.save(pending)).thenThrow(new OptimisticLockingFailureException("stale version"));
+        when(outcome.save(pending)).thenThrow(new OptimisticLockingFailureException("stale version"));
         when(repository.findByIdAndInitiatingCustomerId(pending.getId(), owner)).thenReturn(Optional.of(pending));
 
         var result = service.create(KEY, source, target, AMOUNT, "INR");
@@ -75,7 +78,7 @@ class TransferServiceTest {
     @Test
     void missingOutcomeCannotBeTreatedAsSuccessfulReplay() {
         stubNewTransfer();
-        when(repository.save(any(Transfer.class))).thenThrow(new OptimisticLockingFailureException("stale version"));
+        when(outcome.save(any(Transfer.class))).thenThrow(new OptimisticLockingFailureException("stale version"));
         assertThatThrownBy(() -> service.create(KEY, source, target, AMOUNT, "INR"))
                 .isInstanceOf(OptimisticLockingFailureException.class);
     }
@@ -83,7 +86,7 @@ class TransferServiceTest {
     @Test
     void newTransferIsCompletedWhenAccountServiceAccepts() {
         stubNewTransfer();
-        when(repository.save(any(Transfer.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(outcome.save(any(Transfer.class))).thenAnswer(inv -> inv.getArgument(0));
 
         TransferResult result = service.create(KEY, source, target, AMOUNT, "INR");
 
@@ -95,7 +98,7 @@ class TransferServiceTest {
     @Test
     void refusalByAccountServiceMarksTransferFailedWithReason() {
         stubNewTransfer();
-        when(repository.save(any(Transfer.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(outcome.save(any(Transfer.class))).thenAnswer(inv -> inv.getArgument(0));
         doThrow(new PostingRejectedException("Insufficient funds"))
                 .when(accountClient).postTransfer(any(), any(), any(), any(), any(), any());
 
@@ -114,7 +117,7 @@ class TransferServiceTest {
         assertThatThrownBy(() -> service.create(KEY, source, target, AMOUNT, "INR"))
                 .isInstanceOf(BusinessException.class)
                 .extracting("status").isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
-        verify(repository, never()).save(any());
+        verify(outcome, never()).save(any());
     }
 
     @Test
@@ -179,7 +182,7 @@ class TransferServiceTest {
         UUID second = UUID.randomUUID();
         stubNewTransfer();
         when(ownership.requireOwnedSource(target)).thenReturn(second);
-        when(repository.save(any(Transfer.class))).thenAnswer(inv -> inv.getArgument(0));
+        when(outcome.save(any(Transfer.class))).thenAnswer(inv -> inv.getArgument(0));
         var first = service.create(KEY, source, target, AMOUNT, "INR").transfer();
         var next = service.create(KEY, target, source, AMOUNT, "INR").transfer();
         assertThat(first.getId()).isNotEqualTo(next.getId());
@@ -195,7 +198,7 @@ class TransferServiceTest {
         when(repository.findByInitiatingCustomerIdAndIdempotencyKey(owner, KEY))
                 .thenReturn(Optional.empty()).thenReturn(Optional.of(pending));
         when(repository.saveAndFlush(any())).thenThrow(new org.springframework.dao.DataIntegrityViolationException("duplicate"));
-        when(repository.save(pending)).thenReturn(pending);
+        when(outcome.save(pending)).thenReturn(pending);
         assertThat(service.create(KEY, source, target, AMOUNT, "INR").replayed()).isTrue();
         verify(accountClient).postTransfer(pending.getId(), owner, source, target, AMOUNT, "INR");
     }

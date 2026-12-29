@@ -9,6 +9,7 @@ dependencies {
     e2eImplementation 'org.junit.jupiter:junit-jupiter'
     e2eImplementation 'org.springframework.security:spring-security-oauth2-jose'
     e2eImplementation 'tools.jackson.core:jackson-databind'
+    e2eImplementation 'org.apache.kafka:kafka-clients'
     e2eRuntimeOnly 'com.microsoft.sqlserver:mssql-jdbc'
     e2eRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
@@ -19,6 +20,7 @@ tasks.register('e2eTest', Test) {
     testClassesDirs = sourceSets.e2e.output.classesDirs
     classpath = sourceSets.e2e.runtimeClasspath
     useJUnitPlatform()
+    systemProperty 'withKafka', project.hasProperty('withKafka')
     outputs.upToDateWhen { false }
     testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
     project(':backend').subprojects.each { service ->
