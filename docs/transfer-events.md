@@ -41,6 +41,39 @@ The final status and event commit together in transaction_db after the remote po
 
 This local implementation assumes one dispatcher. Multiple instances can publish duplicates. A persistently failing first record can block later rows. There is no automatic reconciliation for payments still PENDING or atomic transaction spanning Account Service and Transaction Service.
 
+## Ledger consumer
+
+The Windows launcher forwards the two Kafka properties above from
+`transaction.env` to Ledger. For individual runs set those same two environment
+variables in Ledger's run configuration. Keep the Transaction client secret
+private to Transaction. Consumption defaults to off.
+
+The group `nexabank-ledger-v1` reads only `nexabank.transfers.completed`.
+On first startup it reads retained events from the earliest available offset.
+Later runs resume from committed offsets. Use a dedicated test broker with
+synthetic data. There is no need to send another transfer to test a backlog.
+
+Ledger validates the key and v1 payload, then commits a journal, source debit
+and destination credit together. Kafka records the offset after that commit.
+A crash between commits can replay an event. A matching event and transfer
+with the same accounts, currency and amount returns without writing again.
+Conflicting IDs fail the unique constraints. Processing failures retry every
+three seconds indefinitely. Invalid records can block progress until an
+operator intervenes. Monitor consumer lag and ledger-service logs.
+
+In SSMS verify one row per transfer with equal amounts on both sides.
+
+```sql
+USE ledger_db;
+SELECT j.transfer_id, j.correlation_id, j.currency,
+       d.account_id AS source_account, d.amount AS debit,
+       c.account_id AS target_account, c.amount AS credit
+FROM dbo.ledger_journals j
+LEFT JOIN dbo.ledger_entries d ON d.journal_id=j.id AND d.entry_type='DEBIT'
+LEFT JOIN dbo.ledger_entries c ON c.journal_id=j.id AND c.entry_type='CREDIT'
+ORDER BY j.created_at DESC;
+```
+
 ## Automated verification
 
 With the prerequisites in the [integration guide](../integration-tests/README.md) and the local apache/kafka:4.1.1 image, run the following in PowerShell.

@@ -53,6 +53,15 @@ try {
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (!$jar) { throw "Missing bootJar for $name" }
         $arguments = @('-jar', ('"' + $jar.FullName + '"'), "--server.port=$port")
+        if ($name -eq 'ledger-service') {
+            # Share only Kafka settings. The posting client secret belongs to Transaction.
+            foreach ($line in Get-Content -LiteralPath (Join-Path $config 'transaction.env')) {
+                if ($line -match '^KAFKA_EVENTS_ENABLED=(true|false)$' -or
+                    $line -match '^KAFKA_BOOTSTRAP_SERVERS=[a-zA-Z0-9.,:-]+$') {
+                    $arguments += "--$line"
+                }
+            }
+        }
         if ($name -ne 'api-gateway') {
             $imports = if ($name -eq 'transaction-service') { "$db,$transaction" } else { $db }
             $arguments += "--spring.config.import=$imports"

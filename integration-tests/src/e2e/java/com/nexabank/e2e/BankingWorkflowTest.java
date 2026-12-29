@@ -7,6 +7,11 @@ import java.util.*;
 import java.util.concurrent.*;
 import org.junit.jupiter.api.*;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringSerializer;
 import org.apache.kafka.common.serialization.StringDeserializer;
 import tools.jackson.databind.*;
 import static org.junit.jupiter.api.Assertions.*;
@@ -47,7 +52,7 @@ class BankingWorkflowTest {
             }
             String entry = """
                     INSERT INTO dbo.ledger_entries (id,journal_id,account_id,entry_type,amount)
-                    SELECT NEWID(),id,NEWID(),'%s',%d FROM dbo.ledger_journals
+                    SELECT NEWID(),id,NEWID(),'%s',%d FROM dbo.ledger_journals WHERE correlation_id='test'
                     """;
             assertEquals(547, assertThrows(java.sql.SQLException.class,
                     () -> sql.executeUpdate(entry.formatted("DEBIT", 0))).getErrorCode());
@@ -59,7 +64,7 @@ class BankingWorkflowTest {
                     () -> sql.executeUpdate("DELETE FROM dbo.ledger_entries")).getErrorCode());
             assertEquals(51001, assertThrows(java.sql.SQLException.class,
                     () -> sql.executeUpdate("UPDATE dbo.ledger_journals SET currency='USD'")).getErrorCode());
-            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM dbo.ledger_entries")) {
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM dbo.ledger_entries e JOIN dbo.ledger_journals j ON j.id=e.journal_id WHERE j.correlation_id='test'")) {
                 assertTrue(rows.next());
                 assertEquals(2, rows.getInt(1));
             }
@@ -146,6 +151,22 @@ class BankingWorkflowTest {
         call(teller, "POST", deposits, Map.of("amount", 1000), 200);
         transfer(ram, "unauthorized", a, b, 100, 404);
 
+        if (bank.bootstrap != null) {
+            try (var db = bank.connect("ledger_db"); var sql = db.createStatement()) {
+                // Sequence values survive rollback. Fail exactly the first credit insert.
+                sql.execute("CREATE SEQUENCE credit_attempt START WITH 1 INCREMENT BY 1");
+                sql.execute("""
+                        CREATE TRIGGER fail_first_credit ON ledger_entries AFTER INSERT AS
+                        BEGIN
+                            IF EXISTS (SELECT 1 FROM inserted WHERE entry_type='CREDIT')
+                            BEGIN
+                                DECLARE @attempt BIGINT = NEXT VALUE FOR credit_attempt;
+                                IF @attempt = 1 THROW 51003, 'Simulated credit failure', 1;
+                            END
+                        END
+                        """);
+            }
+        }
         bank.auth.delayNextGrant();
         var failure = transfer(asha, "shared", a, b, 250, 503);
         assertTrue(failure.get("detail").asString().contains("PENDING"));
@@ -232,6 +253,60 @@ class BankingWorkflowTest {
                 }
             }
             assertEquals(expected.keySet(), received);
+        }
+        verifyLedger(expected);
+    }
+
+    private void verifyLedger(Map<String, JsonNode> events) throws Exception {
+        var config = Map.<String,Object>of("bootstrap.servers", bank.bootstrap);
+        String topic = "nexabank.transfers.completed";
+        try (var producer = new KafkaProducer<String,String>(config, new StringSerializer(), new StringSerializer());
+             var admin = Admin.create(config);
+             var db = bank.connect("ledger_db"); var sql = db.createStatement()) {
+            var required = new HashMap<TopicPartition,Long>();
+            for (var item : events.entrySet()) {
+                if (!item.getValue().get("eventType").asString().equals("TransferCompleted")) continue;
+                var sent = producer.send(new ProducerRecord<>(topic, item.getKey(), item.getValue().toString()))
+                        .get(10, TimeUnit.SECONDS);
+                required.put(new TopicPartition(topic, sent.partition()), sent.offset() + 1);
+            }
+            // Wait for replay acknowledgement, not just the first SQL insert.
+            long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
+            while (!required.isEmpty()) {
+                assertTrue(System.nanoTime() < deadline, "Unacknowledged ledger offsets " + required);
+                Thread.sleep(500);
+                var offsets = admin.listConsumerGroupOffsets("nexabank-ledger-v1")
+                        .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS);
+                required.entrySet().removeIf(e -> offsets.containsKey(e.getKey())
+                        && offsets.get(e.getKey()).offset() >= e.getValue());
+            }
+            try (var rows = sql.executeQuery("""
+                    SELECT t.status,j.event_id,j.correlation_id,j.currency,d.amount,c.amount,
+                           t.amount,d.account_id,c.account_id,t.source_account_id,t.target_account_id,t.id
+                    FROM transaction_db.dbo.transfers t
+                    LEFT JOIN ledger_journals j ON j.transfer_id=t.id
+                    LEFT JOIN ledger_entries d ON d.journal_id=j.id AND d.entry_type='DEBIT'
+                    LEFT JOIN ledger_entries c ON c.journal_id=j.id AND c.entry_type='CREDIT'
+                    """)) {
+                int posted = 0;
+                while (rows.next()) {
+                    if ("FAILED".equals(rows.getString(1))) {
+                        assertNull(rows.getString(2));
+                        continue;
+                    }
+                    var event = events.get(rows.getString(12).toLowerCase(Locale.ROOT));
+                    assertEquals(event.get("eventId").asString(), rows.getString(2).toLowerCase(Locale.ROOT));
+                    assertEquals(event.get("correlationId").asString(), rows.getString(3));
+                    assertEquals("INR", rows.getString(4));
+                    assertEquals(rows.getBigDecimal(7), rows.getBigDecimal(5));
+                    assertEquals(rows.getBigDecimal(7), rows.getBigDecimal(6));
+                    assertEquals(rows.getString(10), rows.getString(8));
+                    assertEquals(rows.getString(11), rows.getString(9));
+                    posted++;
+                }
+                assertEquals(3, posted);
+            }
+            sql.execute("DROP TRIGGER fail_first_credit");
         }
     }
 }

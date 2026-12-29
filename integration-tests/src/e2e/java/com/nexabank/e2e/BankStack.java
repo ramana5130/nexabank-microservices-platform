@@ -64,10 +64,11 @@ final class BankStack implements AutoCloseable {
         String address = docker("port", container, "1433/tcp");
         if (!address.matches("127[.]0[.]0[.]1:[0-9]+")) throw new IOException(address);
         jdbc = "jdbc:sqlserver://" + address + ";encrypt=true;trustServerCertificate=true;loginTimeout=3";
-        for (int attempt = 0; ; attempt++) {
+        long sqlDeadline = System.nanoTime() + Duration.ofMinutes(2).toNanos();
+        while (true) {
             try (var connection = connect("master")) { break; }
             catch (SQLException e) {
-                if (attempt >= 30) throw e;
+                if (System.nanoTime() >= sqlDeadline) throw e;
                 Thread.sleep(1000);
             }
         }
@@ -113,7 +114,7 @@ final class BankStack implements AutoCloseable {
         env.keySet().removeIf(k -> !Set.of("SYSTEMROOT","PATH","TEMP","TMP","WINDIR","HOME","USERPROFILE")
                 .contains(k.toUpperCase(Locale.ROOT)));
         env.put("KEYCLOAK_ISSUER", auth.issuer);
-        // Four cold JVMs share a developer workstation during this suite.
+        // Five cold JVMs share a developer workstation during this suite.
         env.put("GATEWAY_CUSTOMER_TIMEOUT", "20s");
         env.put("GATEWAY_ACCOUNT_TIMEOUT", "20s");
         env.put("GATEWAY_URL", urls.get("api-gateway"));
@@ -122,10 +123,10 @@ final class BankStack implements AutoCloseable {
         env.put("TRANSACTION_SERVICE_URL", urls.get("transaction-service"));
         if (name.equals("transaction-service")) {
             env.put("TRANSACTION_CLIENT_SECRET", auth.secret);
-            if (bootstrap != null) {
-                env.put("KAFKA_EVENTS_ENABLED", "true");
-                env.put("KAFKA_BOOTSTRAP_SERVERS", bootstrap);
-            }
+        }
+        if (bootstrap != null && Set.of("transaction-service", "ledger-service").contains(name)) {
+            env.put("KAFKA_EVENTS_ENABLED", "true");
+            env.put("KAFKA_BOOTSTRAP_SERVERS", bootstrap);
         }
         if (name.endsWith("-service")) {
             env.put("DB_URL", jdbc + ";databaseName=" + database(name));

@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 5.3.1 adds the Ledger Service schema and read repositories. Phase 5.2 added [transfer events](docs/transfer-events.md) to Transaction Service. The [standalone Kafka lab](docs/kafka-lab.md) and [security regression suite](integration-tests/README.md) remain available. Keep direct ports private.
+> **Status:** Phase 5.3.2 records completed [transfer events](docs/transfer-events.md) in the double-entry ledger. The [standalone Kafka lab](docs/kafka-lab.md) and [security regression suite](integration-tests/README.md) remain available. Keep direct ports private.
 
 ## Phase 2 gateway and REST clients
 
@@ -297,7 +297,7 @@ If the local Keycloak client already exists, copy its secret from that original
 
 ## Run the banking services
 
-### Ledger setup for Phase 5.3.1
+### Ledger setup for Phase 5.3.2
 
 The SQL Server initialization script includes `ledger_db`. For an existing
 installation, run this once with a database administrator account.
@@ -312,10 +312,10 @@ Hibernate validates the mappings. SQL Server rejects duplicate event or
 transfer IDs, nonpositive amounts, repeated sides or accounts in a journal,
 and updates or deletes. The repositories expose reads only.
 
-This phase has no Kafka listener or public ledger routes. Transfers leave
-these tables empty. Phase 5.3.2 will consume completed transfers and write
-a journal with an equal debit and credit in one database transaction.
-The schema alone cannot guarantee a complete, balanced pair.
+Follow the [Kafka setup and SQL verification](docs/transfer-events.md#ledger-consumer)
+to enable Ledger. Its listener records each completed transfer as a journal
+with an equal debit and credit in one database transaction. Ledger has no
+public routes and never modifies account balances.
 
 ### Start all five on Windows
 

@@ -1,7 +1,17 @@
+ledger:
+  enabled: ${KAFKA_EVENTS_ENABLED:false}
+
 server:
   port: 8084
 
 spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+    consumer:
+      enable-auto-commit: false
+      auto-offset-reset: earliest
+    listener:
+      ack-mode: record
   application:
     name: ledger-service
   security:

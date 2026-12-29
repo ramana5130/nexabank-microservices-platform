@@ -13,6 +13,15 @@ The regular `test` task stays Docker-free. The separate `e2eTest` task builds al
 
 The test gateway gives customer and account calls 20 seconds to accommodate five cold JVMs on one machine. The posting grant retains its three-second timeout. This suite checks behavior under a simulated grant timeout. It does not measure normal gateway latency or reproduce every cause of a 504.
 
+## Kafka and Ledger regression
+
+With the local `apache/kafka:4.1.1` image, run `.\gradlew.bat test e2eTest -PwithKafka`.
+The suite launches its own broker, injects a one-time SQL credit failure,
+and republishes the completed transfers. It waits for the Ledger group's
+offsets to advance past the duplicates and checks the source debits,
+destination credits, event references and absence of a failed transfer journal.
+The default run leaves Kafka disabled.
+
 ## What to look for
 
 - Asha and Ram each register a fresh profile. A second email for the same identity fails with 409. KYC gates account opening. Only the officer verifies KYC and the teller makes the initial ₹1,000 deposit in this workflow.
