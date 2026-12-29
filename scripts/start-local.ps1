@@ -15,7 +15,7 @@ $services = [ordered]@{
     'ledger-service' = 8084
     'api-gateway' = 8080
 }
-$processes = [System.Collections.Stack]::new()
+$processes = @{}
 $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
 $logs = Join-Path $root 'build/local-logs'
 
@@ -29,7 +29,7 @@ function Get-LocalImport($name, $key) {
 }
 
 function Assert-LocalProcesses {
-    foreach ($child in $processes) {
+    foreach ($child in $processes.Values) {
         if ($child.HasExited) { throw "A service exited (PID $($child.Id)). Check $logs." }
     }
 }
@@ -41,13 +41,24 @@ $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties(
 $busy = $services.Values | Where-Object { $_ -in $listeners.Port }
 if ($busy) { throw "Ports already in use: $($busy -join ', '). Stop those applications before starting." }
 
-Push-Location $root
-try {
-    & .\gradlew.bat bootJar --console=plain
-    if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed.' }
-    $null = New-Item -ItemType Directory -Force -Path $logs
-    foreach ($name in $services.Keys) {
+function Stop-LocalApplication($name) {
+    $child = $processes[$name]
+    if (!$child) { return }
+    if (!$child.HasExited) {
+        $child.Kill()
+        $child.WaitForExit()
+    }
+    $child.Dispose()
+    $processes.Remove($name)
+    Write-Host "$name stopped"
+}
+
+function Start-LocalApplication($name) {
+    if ($processes.ContainsKey($name)) { return }
+    try {
         $port = $services[$name]
+        $active = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+        if ($port -in $active.Port) { throw "Port $port is already in use." }
         $jar = Get-ChildItem "backend/$name/build/libs/*.jar" |
             Where-Object Name -NotLike '*-plain.jar' |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
@@ -68,7 +79,7 @@ try {
         }
         Write-Host "Starting $name on $port..."
         $child = Start-Process -FilePath $java -ArgumentList $arguments -WindowStyle Hidden -PassThru -WorkingDirectory $root -RedirectStandardOutput "$logs/$name.log" -RedirectStandardError "$logs/$name.err.log"
-        $processes.Push($child)
+        $processes[$name] = $child
         $timer = [Diagnostics.Stopwatch]::StartNew()
         while ($true) {
             Assert-LocalProcesses
@@ -82,17 +93,69 @@ try {
             Start-Sleep -Seconds 1
         }
         Write-Host "$name UP ($port)"
+    } catch {
+        Stop-LocalApplication $name
+        throw
     }
+}
+
+function Invoke-LocalRequests {
+    foreach ($request in Get-ChildItem -LiteralPath $control -Filter "$session.*.request" -File) {
+        $parts = $request.Name.Split('.')
+        if ($parts.Count -ne 5 -or $parts[1] -notmatch '^[a-f0-9]{32}$') { continue }
+        $action = $parts[2]
+        $name = $parts[3]
+        if (!$services.Contains($name) -or $action -notin 'start','stop') { continue }
+        # Claim the request before acting so a timed-out client can cancel queued work.
+        try { [IO.File]::Move($request.FullName, "$($request.FullName).claimed") } catch { continue }
+        [IO.File]::Delete("$($request.FullName).claimed")
+        try {
+            if ($action -eq 'start') {
+                Start-LocalApplication $name
+                $result = "$name UP ($($services[$name]))"
+            } else {
+                Stop-LocalApplication $name
+                $result = "$name stopped"
+            }
+        } catch {
+            $result = "ERROR: $($_.Exception.Message)"
+            Write-Warning $result
+        }
+        $response = "$($request.FullName).reply"
+        [IO.File]::WriteAllText("$response.tmp", $result)
+        [IO.File]::Move("$response.tmp", $response)
+    }
+}
+
+$control = Join-Path $root 'build/local-control'
+$session = [guid]::NewGuid().ToString('N')
+$ready = Join-Path $control 'ready'
+Push-Location $root
+try {
+    & .\gradlew.bat bootJar --console=plain
+    if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed.' }
+    $null = New-Item -ItemType Directory -Force -Path $logs
+    foreach ($name in $services.Keys) { Start-LocalApplication $name }
     Assert-LocalProcesses
     if (!$CheckOnly) {
+        $null = New-Item -ItemType Directory -Force -Path $control
+        [IO.File]::WriteAllText($ready, "$session $PID $TimeoutSeconds")
         Write-Host "All services ready. Logs: $logs. Press Ctrl+C to stop."
-        while ($true) { Start-Sleep -Seconds 2; Assert-LocalProcesses }
+        Write-Host 'Use scripts\stop-service.ps1 or scripts\start-service.ps1 in another terminal.'
+        while ($true) {
+            Assert-LocalProcesses
+            Invoke-LocalRequests
+            Start-Sleep -Milliseconds 500
+        }
     }
 } finally {
-    while ($processes.Count) {
-        $child = $processes.Pop()
-        if (!$child.HasExited) { $child.Kill(); $child.WaitForExit() }
-        $child.Dispose()
+    if ([IO.File]::Exists($ready) -and [IO.File]::ReadAllText($ready).StartsWith($session)) {
+        [IO.File]::Delete($ready)
+    }
+    $order = @($services.Keys)
+    [array]::Reverse($order)
+    foreach ($name in $order) {
+        try { Stop-LocalApplication $name } catch { Write-Warning $_ }
     }
     Pop-Location
 }

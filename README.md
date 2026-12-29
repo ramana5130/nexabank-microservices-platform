@@ -336,6 +336,27 @@ Use `-CheckOnly` to stop automatically after verification or
 `-TimeoutSeconds 300` to allow five minutes per service. Health checks
 do not verify an authenticated login or transfer.
 
+### Stop and restart one service on Windows
+
+Restart any launcher from before this change once. Keep the new launcher
+terminal open. After "All services ready", use a second PowerShell terminal
+in the same checkout. For a Ledger downtime test run the commands separately.
+
+```powershell
+.\scripts\stop-service.ps1 ledger-service
+# Perform the test transfer and check consumer lag before restarting.
+.\scripts\start-service.ps1 ledger-service
+```
+
+Both commands accept `customer-service`, `account-service`, `transaction-service`,
+`ledger-service` and `api-gateway`. The launcher exchanges requests through
+`build/local-control` and controls only its own processes. Stop terminates
+the selected JVM immediately, so wait for active work to finish first.
+Start uses the built JAR, reloads configuration and waits for health UP.
+Repeated starts or stops leave the requested state unchanged. Ctrl+C in
+the launcher still stops the stack, as does an unexpected process exit.
+Avoid running Gradle clean while the launcher is active.
+
 ### Run individually
 
 ```bash
