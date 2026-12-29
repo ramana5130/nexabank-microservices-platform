@@ -71,7 +71,7 @@ final class BankStack implements AutoCloseable {
                 Thread.sleep(1000);
             }
         }
-        var services = List.of("customer-service", "account-service", "transaction-service", "api-gateway");
+        var services = List.of("customer-service", "account-service", "transaction-service", "ledger-service", "api-gateway");
         try (var connection = connect("master"); var sql = connection.createStatement()) {
             for (String name : services) {
                 if (name.endsWith("-service")) sql.execute("CREATE DATABASE " + database(name));

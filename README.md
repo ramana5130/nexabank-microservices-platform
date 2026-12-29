@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 5.2 adds [transfer events](docs/transfer-events.md) to Transaction Service. The [standalone Kafka lab](docs/kafka-lab.md) and [security regression suite](integration-tests/README.md) remain available. Keep direct ports private.
+> **Status:** Phase 5.3.1 adds the Ledger Service schema and read repositories. Phase 5.2 added [transfer events](docs/transfer-events.md) to Transaction Service. The [standalone Kafka lab](docs/kafka-lab.md) and [security regression suite](integration-tests/README.md) remain available. Keep direct ports private.
 
 ## Phase 2 gateway and REST clients
 
@@ -16,7 +16,7 @@ Account and Transaction services use `GATEWAY_URL` for ownership checks. The gat
 `CUSTOMER_SERVICE_URL`, `ACCOUNT_SERVICE_URL` and `TRANSACTION_SERVICE_URL`
 as origins without trailing slashes. Transaction Service uses `ACCOUNT_SERVICE_URL`
 directly for internal posting.
-The gateway does not route `/internal/**`. Keep ports 8081–8083 private.
+The gateway does not route `/internal/**`. Keep ports 8081–8084 private.
 Each application imports `BankingSecurity` from the shared `security` module.
 Public banking routes require a signed access token from `KEYCLOAK_ISSUER`
 (default `http://localhost:8180/realms/nexabank`) with `NEXABANK_AUDIENCE`
@@ -190,6 +190,7 @@ flowchart LR
 | customer-service | 8081 | `customer_db.customers` | Customer profile and KYC state |
 | account-service | 8082 | `account_db.accounts`, `processed_transfers` | Accounts, balances, atomic transfer posting |
 | transaction-service | 8083 | `transaction_db.transfers` | Transfer lifecycle, idempotency keys |
+| ledger-service | 8084 | ledger_db | Append-only journals and entries |
 
 Design points worth reading in the code:
 
@@ -292,15 +293,35 @@ In **Run → Edit Configurations → Environment variables**, browse for the fil
 Select both for Transaction Service. The gateway needs neither file.
 Keep the repository's ignored `.env` for Docker Compose and provisioning.
 If the local Keycloak client already exists, copy its secret from that original
-`.env` or from the client's Credentials tab. No new realm or database is needed.
+`.env` or from the client's Credentials tab. Reuse the existing realm.
 
 ## Run the banking services
 
-### Start all four on Windows
+### Ledger setup for Phase 5.3.1
+
+The SQL Server initialization script includes `ledger_db`. For an existing
+installation, run this once with a database administrator account.
+
+```sql
+IF DB_ID('ledger_db') IS NULL CREATE DATABASE ledger_db;
+```
+
+The configured database user needs migration access to `ledger_db`.
+At startup Flyway creates `ledger_journals` and `ledger_entries`, then
+Hibernate validates the mappings. SQL Server rejects duplicate event or
+transfer IDs, nonpositive amounts, repeated sides or accounts in a journal,
+and updates or deletes. The repositories expose reads only.
+
+This phase has no Kafka listener or public ledger routes. Transfers leave
+these tables empty. Phase 5.3.2 will consume completed transfers and write
+a journal with an equal debit and credit in one database transaction.
+The schema alone cannot guarantee a complete, balanced pair.
+
+### Start all five on Windows
 
 Keep SQL Server and Keycloak running, fill in the two local files above,
 and set JAVA_HOME to JDK 21. Stop any individual IntelliJ runs occupying
-8080–8083. From a PowerShell terminal at the checkout root, run
+8080–8084. From a PowerShell terminal at the checkout root, run
 
 ```powershell
 .\scripts\start-local.ps1
@@ -308,7 +329,7 @@ and set JAVA_HOME to JDK 21. Stop any individual IntelliJ runs occupying
 
 Gradle builds the executable jars once. The launcher waits for each
 `/actuator/health` to report UP before starting the next process, in order
-Customer → Account → Transaction → Gateway. Logs are under `build/local-logs`.
+Customer → Account → Transaction → Ledger → Gateway. Logs are under `build/local-logs`.
 Keep the terminal open. Ctrl+C terminates the launched JVMs in reverse order,
 so finish any active transfers first. A startup failure also stops this run.
 Use `-CheckOnly` to stop automatically after verification or
@@ -323,6 +344,7 @@ do not verify an authenticated login or transfer.
 ./gradlew :backend:customer-service:bootRun
 ./gradlew :backend:account-service:bootRun
 ./gradlew :backend:transaction-service:bootRun
+./gradlew :backend:ledger-service:bootRun
 ./gradlew :backend:api-gateway:bootRun
 ```
 
@@ -330,7 +352,7 @@ Flyway creates each service's tables on first start. The SQL Server image is x86
 
 ## Verify it
 
-Restart all four applications. Without a token, verify that GET requests to
+Restart all five applications. Without a token, verify that GET requests to
 `/api/v1/customers/{id}` on 8081, `/api/v1/accounts/{id}` on 8082 and
 `/api/v1/transfers/{id}` on 8083 return 401. Public health checks remain available.
 Import
@@ -351,12 +373,12 @@ Run the unit tests:
 ./gradlew test
 ```
 
-Health checks: `http://localhost:8081/actuator/health` (and 8082, 8083).
+Health checks: `http://localhost:8081/actuator/health` (and 8082, 8083, 8084).
 
 ## Repository layout
 
 ```text
-backend/                  api-gateway, customer-service, account-service, transaction-service
+backend/                  api-gateway, customer-service, account-service, transaction-service, ledger-service
 infrastructure/docker/    SQL Server database initialisation
 docs/decisions/           Architecture Decision Records
 docs/api-documentation/   Postman collection

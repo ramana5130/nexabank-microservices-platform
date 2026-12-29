@@ -5,3 +5,5 @@ IF DB_ID('account_db') IS NULL CREATE DATABASE account_db;
 GO
 IF DB_ID('transaction_db') IS NULL CREATE DATABASE transaction_db;
 GO
+IF DB_ID('ledger_db') IS NULL CREATE DATABASE ledger_db;
+GO

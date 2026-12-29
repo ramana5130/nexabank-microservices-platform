@@ -16,7 +16,7 @@ dependencies {
 
 tasks.register('e2eTest', Test) {
     group = 'verification'
-    description = 'Run the banking workflow on disposable SQL Server with four local services'
+    description = 'Run the banking workflow on disposable SQL Server with five local services'
     testClassesDirs = sourceSets.e2e.output.classesDirs
     classpath = sourceSets.e2e.runtimeClasspath
     useJUnitPlatform()

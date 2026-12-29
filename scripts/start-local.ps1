@@ -12,6 +12,7 @@ $services = [ordered]@{
     'customer-service' = 8081
     'account-service' = 8082
     'transaction-service' = 8083
+    'ledger-service' = 8084
     'api-gateway' = 8080
 }
 $processes = [System.Collections.Stack]::new()

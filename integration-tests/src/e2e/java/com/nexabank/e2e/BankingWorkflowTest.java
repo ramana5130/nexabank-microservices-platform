@@ -30,6 +30,42 @@ class BankingWorkflowTest {
 
     @AfterAll void stop() throws Exception { if (bank != null) bank.close(); }
 
+    @Test void ledgerSchemaEnforcesUniqueReferencesAndAppendOnlyEntries() throws Exception {
+        try (var db = bank.connect("ledger_db"); var sql = db.createStatement()) {
+            String journal = """
+                    INSERT INTO dbo.ledger_journals (id,event_id,transfer_id,event_type,event_version,
+                        currency,correlation_id,occurred_at)
+                    VALUES (NEWID(),NEWID(),NEWID(),'TransferCompleted',1,'INR','test',SYSDATETIMEOFFSET())
+                    """;
+            assertEquals(1, sql.executeUpdate(journal));
+            for (String reference : List.of("event_id", "transfer_id")) {
+                String duplicate = "INSERT INTO dbo.ledger_journals (id,event_id,transfer_id,event_type,"
+                        + "event_version,currency,correlation_id,occurred_at) SELECT NEWID(),"
+                        + (reference.equals("event_id") ? "event_id,NEWID()" : "NEWID(),transfer_id")
+                        + ",event_type,event_version,currency,correlation_id,occurred_at FROM dbo.ledger_journals";
+                assertEquals(2627, assertThrows(java.sql.SQLException.class, () -> sql.executeUpdate(duplicate)).getErrorCode());
+            }
+            String entry = """
+                    INSERT INTO dbo.ledger_entries (id,journal_id,account_id,entry_type,amount)
+                    SELECT NEWID(),id,NEWID(),'%s',%d FROM dbo.ledger_journals
+                    """;
+            assertEquals(547, assertThrows(java.sql.SQLException.class,
+                    () -> sql.executeUpdate(entry.formatted("DEBIT", 0))).getErrorCode());
+            assertEquals(1, sql.executeUpdate(entry.formatted("DEBIT", 500)));
+            assertEquals(1, sql.executeUpdate(entry.formatted("CREDIT", 500)));
+            assertEquals(2627, assertThrows(java.sql.SQLException.class,
+                    () -> sql.executeUpdate(entry.formatted("DEBIT", 500))).getErrorCode());
+            assertEquals(51002, assertThrows(java.sql.SQLException.class,
+                    () -> sql.executeUpdate("DELETE FROM dbo.ledger_entries")).getErrorCode());
+            assertEquals(51001, assertThrows(java.sql.SQLException.class,
+                    () -> sql.executeUpdate("UPDATE dbo.ledger_journals SET currency='USD'")).getErrorCode());
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM dbo.ledger_entries")) {
+                assertTrue(rows.next());
+                assertEquals(2, rows.getInt(1));
+            }
+        }
+    }
+
     private String user(String name, String role) {
         return bank.auth.jwt(name, "nexabank-api", "postman", role);
     }
