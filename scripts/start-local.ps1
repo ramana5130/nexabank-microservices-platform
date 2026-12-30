@@ -36,11 +36,11 @@ function Get-LocalImport($name, $key) {
     return ([uri]$file).AbsoluteUri + '[.properties]'
 }
 
-function Assert-LocalProcesses([switch]$AllowLedgerExit) {
+function Assert-LocalProcesses([switch]$AllowConsumerExit) {
     foreach ($service in @($processes.Keys)) {
         $child = $processes[$service]
         if (!$child.HasExited) { continue }
-        if ($AllowLedgerExit -and $service -like 'ledger-service*') {
+        if ($AllowConsumerExit -and ($service -like 'ledger-service*' -or $service -eq 'notification-service')) {
             Write-Warning "$service exited unexpectedly. Check $logs/$service.log and restart it with start-service.ps1."
             Stop-LocalApplication $service
         } else {
@@ -80,7 +80,7 @@ function Start-LocalApplication($name) {
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (!$jar) { throw "Missing bootJar for $name" }
         $arguments = @('-jar', ('"' + $jar.FullName + '"'), "--server.port=$port")
-        if ($module -eq 'ledger-service') {
+        if ($module -in 'ledger-service','notification-service') {
             # Share only Kafka settings. The posting client secret belongs to Transaction.
             foreach ($line in Get-Content -LiteralPath (Join-Path $config 'transaction.env')) {
                 if ($line -match '^KAFKA_EVENTS_ENABLED=(true|false)$' -or
@@ -159,7 +159,7 @@ try {
         Write-Host "All services ready. Logs: $logs. Press Ctrl+C to stop."
         Write-Host 'Use scripts\stop-service.ps1 or scripts\start-service.ps1 in another terminal.'
         while ($true) {
-            Assert-LocalProcesses -AllowLedgerExit
+            Assert-LocalProcesses -AllowConsumerExit
             Invoke-LocalRequests
             Start-Sleep -Milliseconds 500
         }

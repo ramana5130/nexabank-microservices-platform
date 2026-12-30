@@ -15,6 +15,7 @@ final class BankStack implements AutoCloseable {
     private final Map<String, String> urls = new LinkedHashMap<>();
     private String container;
     private String broker;
+    private Process notification;
     String bootstrap;
     private String jdbc;
     final TestIssuer auth = new TestIssuer();
@@ -86,7 +87,10 @@ final class BankStack implements AutoCloseable {
                 urls.put(name, url);
             }
         }
-        for (String name : services) launch(name, name);
+        for (String name : services) {
+            var process = launch(name, name);
+            if (name.equals("notification-service")) notification = process;
+        }
         long deadline = System.nanoTime() + Duration.ofMinutes(3).toNanos();
         for (String url : urls.values()) {
             var health = HttpRequest.newBuilder(URI.create(url + "/actuator/health"))
@@ -103,6 +107,15 @@ final class BankStack implements AutoCloseable {
     }
 
     private static String database(String name) { return name.split("-")[0] + "_db"; }
+
+    void stopNotification() throws Exception {
+        notification.destroyForcibly();
+        if (!notification.waitFor(10, TimeUnit.SECONDS)) throw new IOException("Notification did not stop");
+    }
+
+    void restartNotification() throws IOException {
+        notification = launch("notification-service", "notification-service");
+    }
 
     Process addLedger(int number) throws IOException {
         String instance = "ledger-service-" + number;
@@ -139,7 +152,7 @@ final class BankStack implements AutoCloseable {
         if (name.equals("transaction-service")) {
             env.put("TRANSACTION_CLIENT_SECRET", auth.secret);
         }
-        if (bootstrap != null && Set.of("transaction-service", "ledger-service").contains(name)) {
+        if (bootstrap != null && Set.of("transaction-service", "ledger-service", "notification-service").contains(name)) {
             env.put("KAFKA_EVENTS_ENABLED", "true");
             env.put("KAFKA_BOOTSTRAP_SERVERS", bootstrap);
         }

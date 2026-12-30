@@ -108,6 +108,43 @@ LEFT JOIN dbo.ledger_entries c ON c.journal_id=j.id AND c.entry_type='CREDIT'
 ORDER BY j.created_at DESC;
 ```
 
+## Notification consumer
+
+Phase 5.5.2 uses the same Kafka settings under [Enable locally](#enable-locally).
+The Windows launcher passes only those two Kafka properties from
+`transaction.env` to Notification. For an individual run, set the two
+environment variables on the Notification process as well. Kafka is disabled
+by default. Transaction Service owns both topics.
+
+| Group | Topics | Initial position when no valid offset exists |
+| --- | --- | --- |
+| `nexabank-ledger-v1` | Completed | Earliest retained record |
+| `nexabank-notification-v1` | Completed and failed | End of each partition |
+
+With `latest`, records published before the first assignment can be skipped.
+Wait for all six partition positions before testing. Subsequent starts resume
+at committed offsets while they remain valid. Each observation commits progress
+after logging the topic, partition and offset. It does not validate payloads,
+persist notifications or call a provider. Events observed here will already
+be behind the group's offsets when delivery is introduced.
+
+1. Start the updated stack. Check both groups from a second terminal.
+
+   ```powershell
+   .\scripts\ledger-group.ps1
+   .\scripts\notification-group.ps1
+   ```
+
+2. Send a new successful local test transfer. On its completed partition,
+   both groups should advance past the same record. A business failure on
+   the failed topic should advance only Notification. Use the record's topic,
+   partition and offset to find it in `build/local-logs/notification-service.log`.
+3. Run `.\scripts\stop-service.ps1 notification-service`. Send another
+   completed test transfer. Ledger should catch up while Notification lags.
+4. Run `.\scripts\start-service.ps1 notification-service`. Check both
+   groups again after Kafka detects the membership change. Notification
+   should catch up without another transfer. Its table stays empty.
+
 ## Ledger scaling
 
 Enable Kafka as above. Restart the updated launcher once with

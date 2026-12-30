@@ -22,10 +22,21 @@ class BankingWorkflowTest {
     private BankStack bank;
     private String asha, ram, teller, officer, manager;
     private static final String POSTING = "/internal/v1/accounts/transfers";
+    private static final String NOTIFICATIONS = "nexabank-notification-v1";
 
     @BeforeAll void start() throws Exception {
         bank = new BankStack();
         bank.start();
+        if (bank.bootstrap != null) {
+            // With latest, wait for the initial positions before producing any transfers.
+            try (var admin = Admin.create(Map.of("bootstrap.servers", bank.bootstrap))) {
+                var initial = new HashMap<TopicPartition,Long>();
+                for (String topic : List.of("nexabank.transfers.completed", "nexabank.transfers.failed")) {
+                    for (int p = 0; p < 3; p++) initial.put(new TopicPartition(topic, p), 0L);
+                }
+                awaitOffsets(admin, NOTIFICATIONS, initial);
+            }
+        }
         asha = user("asha", "CUSTOMER");
         ram = user("ram", "CUSTOMER");
         teller = user("ravi", "BANK_TELLER");
@@ -266,6 +277,7 @@ class BankingWorkflowTest {
         }
         assertEquals(4, expected.size());
         if (bank.bootstrap == null) return;
+        var originals = new HashMap<TopicPartition,Long>();
         try (var consumer = new KafkaConsumer<String, String>(Map.of(
                 "bootstrap.servers", bank.bootstrap, "group.id", "verify-events",
                 "auto.offset.reset", "earliest", "enable.auto.commit", false),
@@ -280,11 +292,27 @@ class BankingWorkflowTest {
                     assertEquals(event.get("eventType").asString().equals("TransferCompleted")
                             ? "nexabank.transfers.completed" : "nexabank.transfers.failed", record.topic());
                     received.add(record.key());
+                    originals.put(new TopicPartition(record.topic(), record.partition()), record.offset() + 1);
                 }
             }
             assertEquals(expected.keySet(), received);
         }
+        try (var admin = Admin.create(Map.of("bootstrap.servers", bank.bootstrap))) {
+            awaitOffsets(admin, NOTIFICATIONS, originals);
+        }
         verifyLedger(expected);
+    }
+
+    private void awaitOffsets(Admin admin, String group, Map<TopicPartition,Long> required) throws Exception {
+        long deadline = System.nanoTime() + Duration.ofSeconds(120).toNanos();
+        while (true) {
+            var offsets = admin.listConsumerGroupOffsets(group)
+                    .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS);
+            if (required.entrySet().stream().allMatch(e -> offsets.get(e.getKey()) != null
+                    && offsets.get(e.getKey()).offset() >= e.getValue())) return;
+            assertTrue(System.nanoTime() < deadline, group + " expected " + required + " observed " + offsets);
+            Thread.sleep(500);
+        }
     }
 
     private void verifyLedger(Map<String, JsonNode> events) throws Exception {
@@ -294,21 +322,26 @@ class BankingWorkflowTest {
              var admin = Admin.create(config);
              var db = bank.connect("ledger_db"); var sql = db.createStatement()) {
             var required = new HashMap<TopicPartition,Long>();
+            bank.stopNotification();
+            var before = admin.listConsumerGroupOffsets(NOTIFICATIONS)
+                    .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS);
             for (var item : events.entrySet()) {
                 if (!item.getValue().get("eventType").asString().equals("TransferCompleted")) continue;
                 var sent = producer.send(new ProducerRecord<>(topic, item.getKey(), item.getValue().toString()))
                         .get(10, TimeUnit.SECONDS);
                 required.put(new TopicPartition(topic, sent.partition()), sent.offset() + 1);
             }
-            // Wait for replay acknowledgement, not just the first SQL insert.
-            long deadline = System.nanoTime() + Duration.ofSeconds(60).toNanos();
-            while (!required.isEmpty()) {
-                assertTrue(System.nanoTime() < deadline, "Unacknowledged ledger offsets " + required);
-                Thread.sleep(500);
-                var offsets = admin.listConsumerGroupOffsets("nexabank-ledger-v1")
-                        .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS);
-                required.entrySet().removeIf(e -> offsets.containsKey(e.getKey())
-                        && offsets.get(e.getKey()).offset() >= e.getValue());
+            // Ledger can commit replays while Notification is offline.
+            assertFalse(required.isEmpty());
+            awaitOffsets(admin, "nexabank-ledger-v1", required);
+            assertEquals(before, admin.listConsumerGroupOffsets(NOTIFICATIONS)
+                    .partitionsToOffsetAndMetadata().get(10, TimeUnit.SECONDS));
+            required.forEach((partition, next) -> assertTrue(before.get(partition).offset() < next));
+            bank.restartNotification();
+            awaitOffsets(admin, NOTIFICATIONS, required);
+            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM notification_db.dbo.notifications")) {
+                assertTrue(rows.next());
+                assertEquals(0, rows.getInt(1));
             }
             try (var rows = sql.executeQuery("""
                     SELECT t.status,j.event_id,j.correlation_id,j.currency,d.amount,c.amount,

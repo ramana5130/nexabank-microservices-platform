@@ -20,6 +20,10 @@ The suite launches its own broker, injects a one-time SQL credit failure,
 and republishes the completed transfers. It waits for the Ledger group's
 offsets to advance past the duplicates and checks the source debits,
 destination credits, event references and absence of a failed transfer journal.
+The suite waits for the Notification group's initial positions on both
+topics before sending transfers. It checks both outcomes, stops Notification,
+and verifies that only Ledger advances through the completed-event replays.
+After restart Notification must catch up without creating delivery rows.
 The default run leaves Kafka disabled.
 
 ## Ledger scaling regression

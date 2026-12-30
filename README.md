@@ -344,7 +344,7 @@ port 8090. A blank Health column in status means Docker has no built-in
 health check for that container. Use `start -TimeoutSeconds 300` for a slow
 startup. New machines and renamed Compose projects need initial setup first.
 
-### Notification Service setup for Phase 5.5.1
+### Notification Service setup
 
 Fresh SQL Server initialization creates `notification_db`. On an existing
 server, run this once before launching the updated stack.
@@ -360,8 +360,10 @@ Each row represents one delivery per event, recipient account and channel.
 Two accounts owned by one customer can receive distinct notifications.
 The table stores account IDs without email addresses or phone numbers.
 
-Only the health endpoint is exposed. This phase has no Kafka listener,
-gateway route or delivery provider. Transfers leave the table empty.
+Only the health endpoint is exposed. With Kafka enabled the
+[independent Notification group](docs/transfer-events.md#notification-consumer)
+observes completed and failed transfers. Phase 5.5.2 commits offsets after
+logging record metadata. Transfers leave the table empty and send no messages.
 Verify with `Invoke-RestMethod http://localhost:8091/actuator/health`
 and the following SQL after startup.
 
@@ -412,7 +414,7 @@ the selected JVM immediately, so wait for active work to finish first.
 Start uses the built JAR, reloads configuration and waits for health UP.
 Repeated starts or stops leave the requested state unchanged. Ctrl+C in
 the launcher still stops the stack. Once startup completes, an unexpected
-Ledger exit generates a warning so the group can rebalance. An unexpected
+Ledger or Notification exit generates a warning and leaves other services running. An unexpected
 exit of any other application stops the stack.
 Avoid running Gradle clean while the launcher is active.
 
