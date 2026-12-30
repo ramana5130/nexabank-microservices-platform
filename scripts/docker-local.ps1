@@ -30,6 +30,16 @@ function Get-ContainerState($name) {
     return ($state | ConvertFrom-Json)
 }
 
+function Test-LocalSqlReady($name) {
+    # Windows PowerShell can turn redirected native stderr into a terminating
+    # error. Only this probe may fail while the database starts.
+    $ErrorActionPreference = 'Continue'
+    $output = 'SELECT 1' | & docker --context desktop-linux exec -i $name bash -c 'SQLCMDPASSWORD=$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -C -b -l 3 -t 3 -S localhost -U sa' 2>&1
+    if ($LASTEXITCODE -eq 0) { return $true }
+    Write-Verbose "SQL Server not ready yet. $output"
+    return $false
+}
+
 function Wait-ContainerReady($name) {
     $timer = [Diagnostics.Stopwatch]::StartNew()
     do {
@@ -38,9 +48,7 @@ function Wait-ContainerReady($name) {
         if ($state.Health) {
             if ($state.Health.Status -eq 'healthy') { return }
         } elseif ($name -eq 'mssql-local') {
-            # Use the existing password inside SQL Server. Never put it on the host command line.
-            'SELECT 1' | & docker --context desktop-linux exec -i $name bash -c 'SQLCMDPASSWORD=$MSSQL_SA_PASSWORD /opt/mssql-tools18/bin/sqlcmd -C -b -l 3 -t 3 -S localhost -U sa' *> $null
-            if ($LASTEXITCODE -eq 0) { return }
+            if (Test-LocalSqlReady $name) { return }
         } elseif ($name -eq 'nexabank-kafka-lab-ui-1') {
             try {
                 $response = Invoke-WebRequest 'http://127.0.0.1:8090/' -UseBasicParsing -TimeoutSec 3
