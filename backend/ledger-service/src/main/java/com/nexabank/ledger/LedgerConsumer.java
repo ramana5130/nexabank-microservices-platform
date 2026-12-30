@@ -17,7 +17,8 @@ class LedgerConsumer {
         this.posting = posting;
     }
 
-    @KafkaListener(topics = "nexabank.transfers.completed", groupId = "nexabank-ledger-v1")
+    @KafkaListener(topics = "nexabank.transfers.completed", groupId = "nexabank-ledger-v1",
+            clientIdPrefix = "ledger-${server.port}")
     public void consume(ConsumerRecord<String, String> record) {
         if (record.value() == null) throw new IllegalArgumentException("Missing transfer payload");
         var event = json.readValue(record.value(), TransferCompleted.class);

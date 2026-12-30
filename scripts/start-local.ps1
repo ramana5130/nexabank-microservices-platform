@@ -2,7 +2,8 @@
 [CmdletBinding()]
 param(
     [ValidateRange(10, 900)][int]$TimeoutSeconds = 180,
-    [switch]$CheckOnly
+    [switch]$CheckOnly,
+    [ValidateRange(1,4)][int]$LedgerInstances = 1
 )
 
 $ErrorActionPreference = 'Stop'
@@ -13,7 +14,13 @@ $services = [ordered]@{
     'account-service' = 8082
     'transaction-service' = 8083
     'ledger-service' = 8084
+    'ledger-service-2' = 8085
+    'ledger-service-3' = 8086
+    'ledger-service-4' = 8087
     'api-gateway' = 8080
+}
+$startup = $services.Keys | Where-Object {
+    $_ -notmatch '^ledger-service-(\d)$' -or [int]$Matches[1] -le $LedgerInstances
 }
 $processes = @{}
 $java = Join-Path $env:JAVA_HOME 'bin/java.exe'
@@ -28,9 +35,16 @@ function Get-LocalImport($name, $key) {
     return ([uri]$file).AbsoluteUri + '[.properties]'
 }
 
-function Assert-LocalProcesses {
-    foreach ($child in $processes.Values) {
-        if ($child.HasExited) { throw "A service exited (PID $($child.Id)). Check $logs." }
+function Assert-LocalProcesses([switch]$AllowLedgerExit) {
+    foreach ($service in @($processes.Keys)) {
+        $child = $processes[$service]
+        if (!$child.HasExited) { continue }
+        if ($AllowLedgerExit -and $service -like 'ledger-service*') {
+            Write-Warning "$service exited unexpectedly. Check $logs/$service.log and restart it with start-service.ps1."
+            Stop-LocalApplication $service
+        } else {
+            throw "$service exited (PID $($child.Id)). Check $logs."
+        }
     }
 }
 
@@ -38,7 +52,7 @@ if (!(Test-Path -LiteralPath $java)) { throw 'Set JAVA_HOME to your JDK 21 folde
 $db = Get-LocalImport 'database' 'MSSQL_SA_PASSWORD'
 $transaction = Get-LocalImport 'transaction' 'TRANSACTION_CLIENT_SECRET'
 $listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
-$busy = $services.Values | Where-Object { $_ -in $listeners.Port }
+$busy = $startup | ForEach-Object { $services[$_] } | Where-Object { $_ -in $listeners.Port }
 if ($busy) { throw "Ports already in use: $($busy -join ', '). Stop those applications before starting." }
 
 function Stop-LocalApplication($name) {
@@ -59,12 +73,13 @@ function Start-LocalApplication($name) {
         $port = $services[$name]
         $active = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
         if ($port -in $active.Port) { throw "Port $port is already in use." }
-        $jar = Get-ChildItem "backend/$name/build/libs/*.jar" |
+        $module = $name -replace '^ledger-service-[2-4]$', 'ledger-service'
+        $jar = Get-ChildItem "backend/$module/build/libs/*.jar" |
             Where-Object Name -NotLike '*-plain.jar' |
             Sort-Object LastWriteTime -Descending | Select-Object -First 1
         if (!$jar) { throw "Missing bootJar for $name" }
         $arguments = @('-jar', ('"' + $jar.FullName + '"'), "--server.port=$port")
-        if ($name -eq 'ledger-service') {
+        if ($module -eq 'ledger-service') {
             # Share only Kafka settings. The posting client secret belongs to Transaction.
             foreach ($line in Get-Content -LiteralPath (Join-Path $config 'transaction.env')) {
                 if ($line -match '^KAFKA_EVENTS_ENABLED=(true|false)$' -or
@@ -135,7 +150,7 @@ try {
     & .\gradlew.bat bootJar --console=plain
     if ($LASTEXITCODE -ne 0) { throw 'Gradle build failed.' }
     $null = New-Item -ItemType Directory -Force -Path $logs
-    foreach ($name in $services.Keys) { Start-LocalApplication $name }
+    foreach ($name in $startup) { Start-LocalApplication $name }
     Assert-LocalProcesses
     if (!$CheckOnly) {
         $null = New-Item -ItemType Directory -Force -Path $control
@@ -143,7 +158,7 @@ try {
         Write-Host "All services ready. Logs: $logs. Press Ctrl+C to stop."
         Write-Host 'Use scripts\stop-service.ps1 or scripts\start-service.ps1 in another terminal.'
         while ($true) {
-            Assert-LocalProcesses
+            Assert-LocalProcesses -AllowLedgerExit
             Invoke-LocalRequests
             Start-Sleep -Milliseconds 500
         }

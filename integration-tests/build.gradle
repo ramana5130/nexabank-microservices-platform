@@ -20,7 +20,8 @@ tasks.register('e2eTest', Test) {
     testClassesDirs = sourceSets.e2e.output.classesDirs
     classpath = sourceSets.e2e.runtimeClasspath
     useJUnitPlatform()
-    systemProperty 'withKafka', project.hasProperty('withKafka')
+    systemProperty 'withKafka', project.hasProperty('withKafka') || project.hasProperty('withLedgerScaling')
+    systemProperty 'withLedgerScaling', project.hasProperty('withLedgerScaling')
     outputs.upToDateWhen { false }
     testLogging { events 'passed', 'failed'; exceptionFormat 'full' }
     project(':backend').subprojects.each { service ->

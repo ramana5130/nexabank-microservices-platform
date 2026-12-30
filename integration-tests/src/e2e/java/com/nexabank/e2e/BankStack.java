@@ -85,7 +85,7 @@ final class BankStack implements AutoCloseable {
                 urls.put(name, url);
             }
         }
-        for (String name : services) launch(name);
+        for (String name : services) launch(name, name);
         long deadline = System.nanoTime() + Duration.ofMinutes(3).toNanos();
         for (String url : urls.values()) {
             var health = HttpRequest.newBuilder(URI.create(url + "/actuator/health"))
@@ -103,13 +103,27 @@ final class BankStack implements AutoCloseable {
 
     private static String database(String name) { return name.split("-")[0] + "_db"; }
 
-    private void launch(String name) throws IOException {
+    Process addLedger(int number) throws IOException {
+        String instance = "ledger-service-" + number;
+        return launch("ledger-service", instance);
+    }
+
+    private Process launch(String name, String instance) throws IOException {
         var dir = Files.createDirectories(Path.of("build", "stack"));
+        int port;
+        if (urls.containsKey(instance)) {
+            port = URI.create(urls.get(instance)).getPort();
+        } else {
+            try (var socket = new ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))) {
+                port = socket.getLocalPort();
+            }
+            urls.put(instance, "http://127.0.0.1:" + port);
+        }
         var builder = new ProcessBuilder(Path.of(System.getProperty("java.home"), "bin", "java").toString(),
                 "-Xmx192m", "-XX:ActiveProcessorCount=2", "-XX:TieredStopAtLevel=1", "-jar", System.getProperty(name),
-                "--server.address=127.0.0.1", "--server.port=" + URI.create(urls.get(name)).getPort(),
+                "--server.address=127.0.0.1", "--server.port=" + port,
                 "--spring.config.location=classpath:/application.yml")
-                .directory(dir.toFile()).redirectErrorStream(true).redirectOutput(dir.resolve(name + ".log").toFile());
+                .directory(dir.toFile()).redirectErrorStream(true).redirectOutput(dir.resolve(instance + ".log").toFile());
         var env = builder.environment();
         env.keySet().removeIf(k -> !Set.of("SYSTEMROOT","PATH","TEMP","TMP","WINDIR","HOME","USERPROFILE")
                 .contains(k.toUpperCase(Locale.ROOT)));
@@ -132,7 +146,13 @@ final class BankStack implements AutoCloseable {
             env.put("DB_URL", jdbc + ";databaseName=" + database(name));
             env.put("MSSQL_SA_PASSWORD", password);
         }
-        processes.add(builder.start());
+        var process = builder.start();
+        processes.add(process);
+        return process;
+    }
+
+    String ledgerClientPrefix(int number) {
+        return "ledger-" + URI.create(urls.get("ledger-service-" + number)).getPort();
     }
 
     public void close() throws Exception {

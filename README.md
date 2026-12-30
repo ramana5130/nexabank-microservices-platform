@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phases 5.3.3 and 5.3.4 add [Ledger retries, dead letters and replay](docs/transfer-events.md#local-recovery). The [standalone Kafka lab](docs/kafka-lab.md) and [security regression suite](integration-tests/README.md) remain available. Keep direct ports private.
+> **Status:** Phase 5.4 adds [Ledger scaling and rebalancing](docs/transfer-events.md#ledger-scaling). The [standalone Kafka lab](docs/kafka-lab.md) and [security regression suite](integration-tests/README.md) remain available. Keep direct ports private.
 
 ## Phase 2 gateway and REST clients
 
@@ -375,12 +375,17 @@ in the same checkout. For a Ledger downtime test run the commands separately.
 ```
 
 Both commands accept `customer-service`, `account-service`, `transaction-service`,
-`ledger-service` and `api-gateway`. The launcher exchanges requests through
+`ledger-service`, `ledger-service-2`, `ledger-service-3`, `ledger-service-4` and
+`api-gateway`. Use `.\scripts\start-local.ps1 -LedgerInstances 3` for three
+Ledger JVMs. The default is one. Keep optional ports 8085–8087 private.
+The launcher exchanges requests through
 `build/local-control` and controls only its own processes. Stop terminates
 the selected JVM immediately, so wait for active work to finish first.
 Start uses the built JAR, reloads configuration and waits for health UP.
 Repeated starts or stops leave the requested state unchanged. Ctrl+C in
-the launcher still stops the stack, as does an unexpected process exit.
+the launcher still stops the stack. Once startup completes, an unexpected
+Ledger exit generates a warning so the group can rebalance. An unexpected
+exit of any other application stops the stack.
 Avoid running Gradle clean while the launcher is active.
 
 ### Run individually

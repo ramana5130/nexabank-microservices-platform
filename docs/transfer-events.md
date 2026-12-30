@@ -108,6 +108,49 @@ LEFT JOIN dbo.ledger_entries c ON c.journal_id=j.id AND c.entry_type='CREDIT'
 ORDER BY j.created_at DESC;
 ```
 
+## Ledger scaling
+
+Enable Kafka as above. Restart the updated launcher once with
+`.\scripts\start-local.ps1`. For three JVMs immediately use
+`.\scripts\start-local.ps1 -LedgerInstances 3`. Each runs the same JAR with
+one listener and the same group `nexabank-ledger-v1` and database `ledger_db`.
+The client ID includes the server port. Logs in `build/local-logs` use the
+instance name. No extra databases or topic partitions are required.
+
+In a second PowerShell terminal, run one command at a time. Run
+`.\scripts\ledger-group.ps1` between changes to inspect membership and lag.
+Wait for Kafka to assign partitions after each change. Application health
+can report UP before the consumer joins.
+
+```powershell
+.\scripts\ledger-group.ps1
+.\scripts\start-service.ps1 ledger-service-2
+.\scripts\start-service.ps1 ledger-service-3
+.\scripts\start-service.ps1 ledger-service-4
+```
+
+| Ledger JVMs | Ports | Expected partition counts in any order |
+| --- | --- | --- |
+| 1 | 8084 | 3 |
+| 2 | 8084–8085 | 2, 1 |
+| 3 | 8084–8086 | 1, 1, 1 |
+| 4 | 8084–8087 | 1, 1, 1, 0 |
+
+The member with zero partitions may be any instance. Pick an **active**
+member from the first table and stop it using its name, for example
+`.\scripts\stop-service.ps1 ledger-service-2` for port 8085. The launcher
+terminates the process, so allow time for Kafka to detect its absence.
+Recheck until three survivors own one partition each. Verify the departed
+member's partition has a new owner. The two tables are separate snapshots.
+No payment is needed to observe reassignment. Return to the default by
+starting `ledger-service` and stopping replicas 2, 3 and 4.
+
+Only three consumers can process this three-partition topic concurrently.
+A busy partition still has one owner. Ordering is per partition and the
+transfer key does not guarantee ordering by account. Redelivery can happen
+around reassignment, so all instances share the same unique journal IDs
+for events and transfers.
+
 ## Automated verification
 
 With the prerequisites in the [integration guide](../integration-tests/README.md) and the local apache/kafka:4.1.1 image, run the following in PowerShell.

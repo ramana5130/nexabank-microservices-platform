@@ -22,6 +22,14 @@ offsets to advance past the duplicates and checks the source debits,
 destination credits, event references and absence of a failed transfer journal.
 The default run leaves Kafka disabled.
 
+## Ledger scaling regression
+
+Run `.\gradlew.bat e2eTest -PwithLedgerScaling --tests "*LedgerScalingTest"`
+with both Docker images available. This opt-in test launches up to eight
+application JVMs, including four Ledger instances. It checks partition
+ownership at each size, kills an active consumer and sends a duplicate pair
+to its partition. The survivors must catch up and post one balanced journal.
+
 ## What to look for
 
 - Asha and Ram each register a fresh profile. A second email for the same identity fails with 409. KYC gates account opening. Only the officer verifies KYC and the teller makes the initial ₹1,000 deposit in this workflow.

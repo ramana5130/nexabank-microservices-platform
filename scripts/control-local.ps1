@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory)][ValidateSet('start','stop')][string]$Action,
-    [Parameter(Mandatory)][ValidateSet('customer-service','account-service','transaction-service','ledger-service','api-gateway')][string]$Name
+    [Parameter(Mandatory)][ValidateSet('customer-service','account-service','transaction-service',
+        'ledger-service','ledger-service-2','ledger-service-3','ledger-service-4','api-gateway')][string]$Name
 )
 
 $ErrorActionPreference = 'Stop'
