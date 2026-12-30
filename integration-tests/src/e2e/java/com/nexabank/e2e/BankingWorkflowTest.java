@@ -307,6 +307,67 @@ class BankingWorkflowTest {
                 assertEquals(3, posted);
             }
             sql.execute("DROP TRIGGER fail_first_credit");
+            verifyDeadLetters(producer, sql, topic);
         }
+    }
+
+    private void verifyDeadLetters(KafkaProducer<String,String> producer, java.sql.Statement sql,
+                                   String topic) throws Exception {
+        // Only the disposable broker and database receive these synthetic events.
+        String id = UUID.randomUUID().toString();
+        String payload = """
+                {"eventId":"%s","transferId":"%s","eventVersion":1,"eventType":"TransferCompleted",
+                 "sourceAccountId":"%s","targetAccountId":"%s","correlationId":"retry-test",
+                 "amount":25.00,"currency":"INR","occurredAt":"2026-01-01T00:00:00Z"}
+                """.formatted(UUID.randomUUID(), id, UUID.randomUUID(), UUID.randomUUID());
+        sql.execute("CREATE SEQUENCE retry_count AS INT START WITH 1 INCREMENT BY 1");
+        sql.execute("""
+                CREATE TRIGGER fail_posting ON ledger_entries AFTER INSERT AS
+                BEGIN
+                    DECLARE @attempt INT = NEXT VALUE FOR retry_count;
+                    THROW 51004, 'Forced posting failure', 1;
+                END
+                """);
+        var broken = producer.send(new ProducerRecord<>(topic, 0, id, "{bad")).get(10, TimeUnit.SECONDS);
+        var valid = producer.send(new ProducerRecord<>(topic, 0, id, payload)).get(10, TimeUnit.SECONDS);
+        String dlt = "nexabank.ledger.transfers.completed.dlt";
+        try (var reader = new KafkaConsumer<String,String>(Map.of("bootstrap.servers", bank.bootstrap,
+                "enable.auto.commit", false), new StringDeserializer(), new StringDeserializer())) {
+            reader.assign(List.of(new TopicPartition(dlt, 0)));
+            reader.seekToBeginning(reader.assignment());
+            var expected = new ArrayDeque<>(List.of(broken, valid));
+            long deadline = System.nanoTime() + Duration.ofSeconds(50).toNanos();
+            while (!expected.isEmpty() && System.nanoTime() < deadline) {
+                for (var record : reader.poll(Duration.ofSeconds(1))) {
+                    var source = expected.remove();
+                    assertEquals(id, record.key());
+                    assertEquals(source == broken ? "{bad" : payload, record.value());
+                    assertArrayEquals(Long.toString(source.offset()).getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                            record.headers().lastHeader("source-offset").value());
+                    assertNotNull(record.headers().lastHeader("failure-class"));
+                }
+            }
+            assertTrue(expected.isEmpty(), "Missing dead letters");
+        }
+        try (var rows = sql.executeQuery("""
+                SELECT CONVERT(int,current_value), (SELECT COUNT(*) FROM ledger_journals WHERE correlation_id='retry-test')
+                FROM sys.sequences WHERE name='retry_count'
+                """)) {
+            assertTrue(rows.next());
+            assertEquals(4, rows.getInt(1));
+            assertEquals(0, rows.getInt(2));
+        }
+        sql.execute("DROP TRIGGER fail_posting");
+        producer.send(new ProducerRecord<>(topic, 0, id, payload)).get(10, TimeUnit.SECONDS);
+        for (int i = 0; i < 60; i++) {
+            try (var rows = sql.executeQuery("""
+                    SELECT COUNT(*) FROM ledger_journals j JOIN ledger_entries e ON e.journal_id=j.id
+                    WHERE j.correlation_id='retry-test'
+                    """)) {
+                if (rows.next() && rows.getInt(1) == 2) return;
+            }
+            Thread.sleep(500);
+        }
+        fail("Same-partition replay did not post after recovery");
     }
 }

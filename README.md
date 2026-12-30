@@ -2,7 +2,7 @@
 
 A realistic digital banking platform built as a set of independent Spring Boot microservices on Java 21. It is developed in public, phase by phase, to demonstrate how an enterprise system is designed, secured, tested, deployed and operated. It is a simulated bank: all data is synthetic and payments go to a mocked external network.
 
-> **Status:** Phase 5.3.2 records completed [transfer events](docs/transfer-events.md) in the double-entry ledger. The [standalone Kafka lab](docs/kafka-lab.md) and [security regression suite](integration-tests/README.md) remain available. Keep direct ports private.
+> **Status:** Phases 5.3.3 and 5.3.4 add [Ledger retries, dead letters and replay](docs/transfer-events.md#local-recovery). The [standalone Kafka lab](docs/kafka-lab.md) and [security regression suite](integration-tests/README.md) remain available. Keep direct ports private.
 
 ## Phase 2 gateway and REST clients
 

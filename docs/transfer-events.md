@@ -57,9 +57,43 @@ Ledger validates the key and v1 payload, then commits a journal, source debit
 and destination credit together. Kafka records the offset after that commit.
 A crash between commits can replay an event. A matching event and transfer
 with the same accounts, currency and amount returns without writing again.
-Conflicting IDs fail the unique constraints. Processing failures retry every
-three seconds indefinitely. Invalid records can block progress until an
-operator intervenes. Monitor consumer lag and ledger-service logs.
+Conflicting IDs fail the unique constraints.
+
+## Ledger retries and dead letters (5.3.3–5.3.4)
+
+Malformed JSON, invalid events and database integrity violations go directly
+to `nexabank.ledger.transfers.completed.dlt`. Other posting failures get an
+initial attempt and three blocking retries after 1, 2 and 4 seconds. A restart
+can reset the attempt count. The DLT has three partitions like the source.
+Ledger sends the original string key and value to the same partition number
+with UTF-8 headers `source-topic`, `source-partition`, `source-offset` and
+`failure-class`. The listener waits for broker acknowledgement before advancing
+past the failed record. If publication fails, consumption can stall. A crash
+between publication and offset commit can duplicate a dead letter.
+
+A dead letter means Ledger could not record an event. The payment may already
+have completed. Business rejections still go to `nexabank.transfers.failed`.
+Monitor the DLT even when consumer lag is zero. A prolonged SQL outage can
+leave multiple completed transfers awaiting repair. Reconcile before Kafka
+retention expires. Later journals may be recorded before a repaired event.
+
+### Local recovery
+
+1. Inspect the DLT in Kafbat and the Ledger log. Identify the transfer and
+   event IDs, check the original outbox payload and correct the cause first.
+   Do not post another payment or blindly replay malformed records.
+2. In PowerShell set `$transferId` and `$eventId` to the reviewed UUIDs.
+   Preview the matched local outbox row, then explicitly publish if appropriate.
+
+   ```powershell
+   .\scripts\replay-ledger.ps1 -TransferId $transferId -EventId $eventId
+   .\scripts\replay-ledger.ps1 -TransferId $transferId -EventId $eventId -Publish
+   ```
+
+   The script targets the Windows Docker Desktop lab and requires both databases
+   on mssql-local. It checks the completed, published outbox record and skips
+   existing journals. It republishes to the original topic for **all** subscribers.
+   It leaves the DLT intact. Do not run concurrent replays.
 
 In SSMS verify one row per transfer with equal amounts on both sides.
 
@@ -82,4 +116,6 @@ With the prerequisites in the [integration guide](../integration-tests/README.md
 .\gradlew.bat test e2eTest -PwithKafka
 ```
 
-This uses a temporary broker and disposable SQL Server. The standard e2eTest verifies the outbox without requiring Kafka.
+This uses a temporary broker and disposable SQL Server. It exercises transient
+recovery, malformed JSON, retry exhaustion, rollback and same-partition replay.
+The standard e2eTest verifies the outbox without requiring Kafka.
