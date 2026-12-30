@@ -1,0 +1,190 @@
+{
+  "info": {
+    "name": "NexaBank Phase 5.4",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "item": [
+    {
+      "name": "Phase 5.4 - Ledger scaling",
+      "item": [
+        {
+          "name": "0. Check source balance",
+          "request": {
+            "url": "http://localhost:8080/api/v1/accounts/033e83ef-794a-4e77-a1c8-646271abc473",
+            "method": "GET"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('0. Check source balance', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const a = pm.response.json();",
+                  "  pm.expect(a.status).to.equal('ACTIVE');",
+                  "  pm.expect(a.currency).to.equal('INR');",
+                  "  pm.expect(a.balance).to.be.at.least(600);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "1. Transfer INR 100",
+          "request": {
+            "url": "http://localhost:8080/api/v1/transfers",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "phase54-scaling-001"
+              },
+              {
+                "key": "X-Correlation-ID",
+                "value": "phase54-trace-001"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"033e83ef-794a-4e77-a1c8-646271abc473\",\n  \"targetAccountId\": \"6636a745-d2cb-48e4-b9b7-83913a14cb9b\",\n  \"amount\": 100,\n  \"currency\": \"INR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('1. Transfer INR 100', () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "  const t = pm.response.json();",
+                  "  pm.expect(t.status, t.failureReason || 'Transfer status').to.equal('COMPLETED');",
+                  "  pm.expect(t.id).to.be.a('string').and.not.empty;",
+                  "  pm.expect(t).to.include(JSON.parse(pm.request.body.raw));",
+                  "  const key = 'phase54Transfer1';",
+                  "  const previous = pm.collectionVariables.get(key);",
+                  "  if (previous) pm.expect(t.id).to.equal(previous);",
+                  "  pm.collectionVariables.set(key, t.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Transfer INR 200",
+          "request": {
+            "url": "http://localhost:8080/api/v1/transfers",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "phase54-scaling-002"
+              },
+              {
+                "key": "X-Correlation-ID",
+                "value": "phase54-trace-002"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"033e83ef-794a-4e77-a1c8-646271abc473\",\n  \"targetAccountId\": \"6636a745-d2cb-48e4-b9b7-83913a14cb9b\",\n  \"amount\": 200,\n  \"currency\": \"INR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('2. Transfer INR 200', () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "  const t = pm.response.json();",
+                  "  pm.expect(t.status, t.failureReason || 'Transfer status').to.equal('COMPLETED');",
+                  "  pm.expect(t.id).to.be.a('string').and.not.empty;",
+                  "  pm.expect(t).to.include(JSON.parse(pm.request.body.raw));",
+                  "  const key = 'phase54Transfer2';",
+                  "  const previous = pm.collectionVariables.get(key);",
+                  "  if (previous) pm.expect(t.id).to.equal(previous);",
+                  "  pm.collectionVariables.set(key, t.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Transfer INR 300",
+          "request": {
+            "url": "http://localhost:8080/api/v1/transfers",
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "phase54-scaling-003"
+              },
+              {
+                "key": "X-Correlation-ID",
+                "value": "phase54-trace-003"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"033e83ef-794a-4e77-a1c8-646271abc473\",\n  \"targetAccountId\": \"6636a745-d2cb-48e4-b9b7-83913a14cb9b\",\n  \"amount\": 300,\n  \"currency\": \"INR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('3. Transfer INR 300', () => {",
+                  "  pm.expect(pm.response.code).to.be.oneOf([200, 201]);",
+                  "  const t = pm.response.json();",
+                  "  pm.expect(t.status, t.failureReason || 'Transfer status').to.equal('COMPLETED');",
+                  "  pm.expect(t.id).to.be.a('string').and.not.empty;",
+                  "  pm.expect(t).to.include(JSON.parse(pm.request.body.raw));",
+                  "  const key = 'phase54Transfer3';",
+                  "  const previous = pm.collectionVariables.get(key);",
+                  "  if (previous) pm.expect(t.id).to.equal(previous);",
+                  "  pm.collectionVariables.set(key, t.id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

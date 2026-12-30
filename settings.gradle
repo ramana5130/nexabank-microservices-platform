@@ -1,0 +1,9 @@
+rootProject.name = 'nexabank-microservices-platform'
+
+include 'security',
+        'integration-tests',
+        'backend:api-gateway',
+        'backend:customer-service',
+        'backend:account-service',
+        'backend:ledger-service',
+        'backend:transaction-service'

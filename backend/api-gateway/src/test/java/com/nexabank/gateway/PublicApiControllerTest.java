@@ -1,7 +1,10 @@
 package com.nexabank.gateway;
 
+import com.nexabank.security.CorrelationFilter;
+import com.nexabank.security.DownstreamHttp;
 import com.sun.net.httpserver.HttpServer;
 import java.net.InetSocketAddress;
+import java.time.Duration;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -39,12 +42,56 @@ class PublicApiControllerTest {
         server.start();
         String url = "http://127.0.0.1:" + server.getAddress().getPort();
         mvc = MockMvcBuilders.standaloneSetup(new PublicApiController(
-                url + "/customer", url + "/account", url + "/transaction")).build();
+                url + "/customer", url + "/account", url + "/transaction",
+                Duration.ofSeconds(2), Duration.ofSeconds(5), Duration.ofSeconds(9), Duration.ofSeconds(32))).build();
     }
 
     @AfterEach
     void stop() {
         server.stop(0);
+    }
+
+    @Test
+    void transferTimeoutReturnsProblemAndNeverResubmits() throws Exception {
+        var attempts = new java.util.concurrent.atomic.AtomicInteger();
+        var release = new java.util.concurrent.CountDownLatch(1);
+        server.createContext("/slow/", exchange -> {
+            try (exchange) {
+                attempts.incrementAndGet();
+                received.set(exchange.getRequestHeaders().getFirst(DownstreamHttp.HEADER));
+                release.await(5, java.util.concurrent.TimeUnit.SECONDS);
+            } catch (InterruptedException ex) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        String url = "http://127.0.0.1:" + server.getAddress().getPort();
+        Duration normal = Duration.ofSeconds(3);
+        var slow = MockMvcBuilders.standaloneSetup(new PublicApiController(url, url, url + "/slow",
+                normal, normal, normal, Duration.ofMillis(500))).addFilters(new CorrelationFilter()).build();
+        try {
+            slow.perform(post("/api/v1/transfers").header(DownstreamHttp.HEADER, "test-123"))
+                    .andExpect(status().isGatewayTimeout())
+                    .andExpect(header().string(DownstreamHttp.HEADER, "test-123"))
+                    .andExpect(content().contentTypeCompatibleWith("application/problem+json"))
+                    .andExpect(jsonPath("$.status").value(504))
+                    .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.containsString("same Idempotency-Key")));
+            assertEquals("test-123", received.get());
+            assertEquals(1, attempts.get());
+            assertNull(DownstreamHttp.correlationId());
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    void replacesInvalidTraceHeader() throws Exception {
+        var request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader(DownstreamHttp.HEADER, "invalid header");
+        var response = new org.springframework.mock.web.MockHttpServletResponse();
+        new CorrelationFilter().doFilter(request, response, (req, res) ->
+                assertEquals(response.getHeader(DownstreamHttp.HEADER), DownstreamHttp.correlationId()));
+        java.util.UUID.fromString(response.getHeader(DownstreamHttp.HEADER));
+        assertNull(DownstreamHttp.correlationId());
     }
 
     @Test

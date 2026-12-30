@@ -1,4 +1,4 @@
-# ADR 0001: Gradle (Kotlin DSL) multi-project monorepo
+# ADR 0001: Gradle (Groovy DSL) multi-project monorepo
 
 - Status: accepted
 - Date: 2026-12-20
@@ -9,7 +9,7 @@ The platform will contain many services plus infrastructure, documentation and a
 
 ## Decision
 
-Use one Git repository with a Gradle Kotlin DSL multi-project build. Plugin versions are declared once in the root build; configuration shared by all backend services lives in `backend/build.gradle.kts`. Each service has its own source tree and, when needed, its own `build.gradle.kts` for service-specific dependencies. Services do not share business code. A `common` module, when introduced, will hold event contracts only.
+Use one Git repository with a Gradle Groovy DSL multi-project build. The root `build.gradle` declares plugin versions. Shared service configuration lives in `backend/build.gradle`. Each service has its own source tree and can add a `build.gradle` for service-specific dependencies. Services do not share business code. A `common` module, when introduced, will hold event contracts only.
 
 ## Alternatives considered
 

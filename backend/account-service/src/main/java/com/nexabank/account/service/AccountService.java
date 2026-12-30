@@ -39,22 +39,29 @@ public class AccountService {
      */
     public Account open(UUID customerId, AccountType type, String currency) {
         validateCurrency(currency);
-        CustomerClient.CustomerSnapshot customer = customerClient.getCustomer(customerId);
+        var customer = customerClient.getCurrentCustomer();
+        if (!customer.customerId().equals(customerId)) {
+            throw new BusinessException(HttpStatus.FORBIDDEN, "Cannot open an account for another customer");
+        }
         if (!"VERIFIED".equals(customer.kycStatus())) {
             throw new BusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "Customer KYC must be VERIFIED before an account can be opened");
         }
-        return accounts.save(new Account(customerId, type, currency, nextAccountNumber()));
+        return accounts.save(new Account(customer.customerId(), type, currency, nextAccountNumber()));
     }
 
-    @Transactional(readOnly = true)
     public Account get(UUID id) {
-        return findOrThrow(id);
+        UUID owner = customerClient.getCurrentCustomer().customerId();
+        return accounts.findByIdAndCustomerId(id, owner)
+                .orElseThrow(() -> new BusinessException(HttpStatus.NOT_FOUND, "Account not found"));
     }
 
-    @Transactional(readOnly = true)
     public List<Account> listForCustomer(UUID customerId) {
-        return accounts.findByCustomerId(customerId);
+        UUID owner = customerClient.getCurrentCustomer().customerId();
+        if (!owner.equals(customerId)) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "Customer not found");
+        }
+        return accounts.findByCustomerId(owner);
     }
 
     @Transactional
@@ -78,18 +85,28 @@ public class AccountService {
      * reference is a no-op that reports {@code replayed = true}.
      */
     @Transactional
-    public PostingResult postTransfer(UUID reference, UUID sourceId, UUID targetId, BigDecimal amount,
+    public PostingResult postTransfer(UUID reference, UUID initiatingCustomerId, UUID sourceId, UUID targetId, BigDecimal amount,
             String currency) {
-        if (processedTransfers.existsById(reference)) {
+        Account source = findOrThrow(sourceId);
+        if (!source.getCustomerId().equals(initiatingCustomerId)) {
+            throw new BusinessException(HttpStatus.NOT_FOUND, "Account not found");
+        }
+        var existing = processedTransfers.findById(reference);
+        if (existing.isPresent()) {
+            if (!existing.get().matches(sourceId, targetId, amount, currency)) {
+                throw new BusinessException(HttpStatus.CONFLICT, "Posting reference mismatch");
+            }
             return new PostingResult(reference, true);
         }
         if (sourceId.equals(targetId)) {
             throw new BusinessException(HttpStatus.BAD_REQUEST, "Source and target accounts must differ");
         }
-        Account source = findOrThrow(sourceId);
         Account target = findOrThrow(targetId);
         requireActive(source);
-        requireActive(target);
+        // Transfer failure reasons are visible to the sender.
+        if (!target.isActive()) {
+            throw new BusinessException(HttpStatus.UNPROCESSABLE_ENTITY, "Target account cannot receive transfers");
+        }
         if (!source.getCurrency().equals(currency) || !target.getCurrency().equals(currency)) {
             throw new BusinessException(HttpStatus.UNPROCESSABLE_ENTITY,
                     "Transfer currency must match both account currencies");

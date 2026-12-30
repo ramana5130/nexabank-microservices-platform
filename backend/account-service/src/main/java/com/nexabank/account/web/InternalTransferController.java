@@ -26,7 +26,7 @@ public class InternalTransferController {
 
     @PostMapping
     public TransferPostingResponse post(@Valid @RequestBody TransferPostingRequest request) {
-        PostingResult result = service.postTransfer(request.reference(), request.sourceAccountId(),
+        PostingResult result = service.postTransfer(request.reference(), request.initiatingCustomerId(), request.sourceAccountId(),
                 request.targetAccountId(), request.amount(), request.currency());
         return new TransferPostingResponse(result.reference(), result.replayed());
     }

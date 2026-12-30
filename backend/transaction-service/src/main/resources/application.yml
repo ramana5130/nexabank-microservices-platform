@@ -2,8 +2,24 @@ server:
   port: 8083
 
 spring:
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:127.0.0.1:9092}
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 3000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 10000
   application:
     name: transaction-service
+  security:
+    oauth2:
+      resourceserver:
+        jwt:
+          issuer-uri: ${KEYCLOAK_ISSUER:http://localhost:8180/realms/nexabank}
+          jwk-set-uri: ${spring.security.oauth2.resourceserver.jwt.issuer-uri}/protocol/openid-connect/certs
+          audiences: ${NEXABANK_AUDIENCE:nexabank-api}
   datasource:
     url: ${DB_URL:jdbc:sqlserver://localhost:1433;databaseName=transaction_db;encrypt=true;trustServerCertificate=true}
     username: ${DB_USERNAME:sa}
@@ -20,10 +36,19 @@ spring:
     virtual:
       enabled: true
 
+nexabank:
+  events:
+    enabled: ${KAFKA_EVENTS_ENABLED:false}
+
 clients:
+  posting-token:
+    timeout: ${POSTING_TOKEN_TIMEOUT:3s}
+  ownership:
+    base-url: ${GATEWAY_URL:http://localhost:8080}
+    timeout: ${OWNERSHIP_TIMEOUT:10s}
   account:
     base-url: ${ACCOUNT_SERVICE_URL:http://localhost:8082}
-    timeout: ${ACCOUNT_SERVICE_TIMEOUT:3s}
+    timeout: ${ACCOUNT_SERVICE_TIMEOUT:5s}
 
 management:
   endpoints:

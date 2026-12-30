@@ -1,0 +1,877 @@
+{
+  "info": {
+    "name": "NexaBank - Gateway and Keycloak",
+    "description": "Check UserInfo after switching tokens. For read-only tests use the Customer ownership folder. For the banking workflow start with a new unlinked CUSTOMER, switch to KYC_OFFICER for step 3 and BANK_TELLER for step 6, and use the same customer for the remaining steps. This writes synthetic records through port 8080.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "customerUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "accountUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "transactionUrl",
+      "value": "http://localhost:8080"
+    }
+  ],
+  "item": [
+    {
+      "name": "Keycloak UserInfo - verify login",
+      "request": {
+        "url": "http://localhost:8180/realms/nexabank/protocol/openid-connect/userinfo",
+        "method": "GET"
+      },
+      "event": [
+        {
+          "script": {
+            "exec": [
+              "pm.test('Login accepted', () => pm.response.to.have.status(200));",
+              "pm.test('Subject present', () => pm.expect(pm.response.json().sub).to.be.a('string').and.not.empty);"
+            ],
+            "type": "text/javascript"
+          },
+          "listen": "test"
+        }
+      ]
+    },
+    {
+      "request": {
+        "url": "http://localhost:8080/actuator/health",
+        "method": "GET",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "name": "Gateway health"
+    },
+    {
+      "name": "3.7.5 - Trace current customer (read only)",
+      "request": {
+        "method": "GET",
+        "url": "{{customerUrl}}/api/v1/customers/me",
+        "header": [{"key": "X-Correlation-ID", "value": "{{trace375}}"}]
+      },
+      "event": [
+        {
+          "listen": "prerequest",
+          "script": {"type": "text/javascript", "exec": [
+            "pm.variables.set('trace375', pm.variables.replaceIn('{{$guid}}'));"
+          ]}
+        },
+        {
+          "listen": "test",
+          "script": {"type": "text/javascript", "exec": [
+            "pm.test('Linked customer', () => pm.response.to.have.status(200));",
+            "pm.test('Trace returned', () => pm.expect(pm.response.headers.get('X-Correlation-ID')).to.eql(pm.variables.get('trace375')));"
+          ]}
+        }
+      ]
+    },
+    {
+      "name": "Customer ownership - read only",
+      "item": [
+        {
+          "name": "1. Resolve my customer ID (Asha)",
+          "request": { "method": "GET", "url": "{{customerUrl}}/api/v1/customers/me" },
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.collectionVariables.unset('ownershipCustomerId');",
+              "pm.test('Linked customer', () => {",
+              "  pm.response.to.have.status(200);",
+              "  const me = pm.response.json();",
+              "  pm.expect(me).to.have.all.keys('customerId', 'kycStatus');",
+              "  pm.collectionVariables.set('ownershipCustomerId', me.customerId);",
+              "});"
+            ] } }
+          ]
+        },
+        {
+          "name": "2. Read own profile (Asha)",
+          "request": { "method": "GET", "url": "{{customerUrl}}/api/v1/customers/{{ownershipCustomerId}}" },
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('Own profile', () => {",
+              "  pm.response.to.have.status(200);",
+              "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('ownershipCustomerId'));",
+              "});"
+            ] } }
+          ]
+        },
+        {
+          "name": "3. Switch to Ram - same profile is hidden",
+          "request": { "method": "GET", "url": "{{customerUrl}}/api/v1/customers/{{ownershipCustomerId}}" },
+          "event": [
+            { "listen": "test", "script": { "type": "text/javascript", "exec": [
+              "pm.test('Other profile hidden', () => pm.response.to.have.status(404));"
+            ] } }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Account ownership - read only",
+      "item": [
+        {
+          "name": "1. Resolve Asha (CUSTOMER)",
+          "request": {
+            "method": "GET",
+            "url": "{{customerUrl}}/api/v1/customers/me"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('ownerAccountId');",
+                  "pm.collectionVariables.unset('ownerCustomerId');",
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const customer = pm.response.json().customerId;",
+                  "  pm.expect(customer).to.be.a('string').and.not.empty;",
+                  "  pm.collectionVariables.set('ownerCustomerId', customer);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. List Asha's accounts (Asha)",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts?customerId={{ownerCustomerId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.unset('ownerAccountId');",
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const accounts = pm.response.json();",
+                  "  pm.expect(accounts).to.be.an('array').and.not.empty;",
+                  "  accounts.forEach(a => pm.expect(a.customerId).to.eql(pm.collectionVariables.get('ownerCustomerId')));",
+                  "  pm.collectionVariables.set('ownerAccountId', accounts[0].id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Read own account (Asha)",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts/{{ownerAccountId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().customerId).to.eql(pm.collectionVariables.get('ownerCustomerId'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Switch to Ram - Asha's account hidden",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts/{{ownerAccountId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. List Asha's accounts (Ram)",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts?customerId={{ownerCustomerId}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Transfer ownership - creates a FAILED test record",
+      "item": [
+        {
+          "name": "1. Asha - select frozen and active INR accounts",
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts?customerId={{ownerCustomerId}}"
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "['frozenSource','activeTarget','ownershipKey','ownershipTransfer'].forEach(k => pm.collectionVariables.unset(k));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  const accounts = pm.response.json();",
+                  "  const frozen = accounts.find(a => a.status === 'FROZEN' && a.currency === 'INR');",
+                  "  const active = accounts.find(a => a.status === 'ACTIVE' && a.currency === 'INR');",
+                  "  pm.expect(frozen).to.exist;",
+                  "  pm.expect(active).to.exist;",
+                  "  pm.collectionVariables.set('frozenSource', frozen.id);",
+                  "  pm.collectionVariables.set('activeTarget', active.id);",
+                  "  pm.collectionVariables.set('ownershipKey', pm.variables.replaceIn('{{$guid}}'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "2. Asha - frozen source creates FAILED record",
+          "request": {
+            "method": "POST",
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{ownershipKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              },
+              "raw": "{\n  \"sourceAccountId\": \"{{frozenSource}}\",\n  \"targetAccountId\": \"{{activeTarget}}\",\n  \"amount\": 1,\n  \"currency\": \"INR\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 201', () => {",
+                  "  pm.response.to.have.status(201);",
+                  "  pm.expect(pm.response.json().status).to.eql('FAILED');",
+                  "  pm.collectionVariables.set('ownershipTransfer', pm.response.json().id);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "3. Asha - replay same key",
+          "request": {
+            "method": "POST",
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{ownershipKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              },
+              "raw": "{\n  \"sourceAccountId\": \"{{frozenSource}}\",\n  \"targetAccountId\": \"{{activeTarget}}\",\n  \"amount\": 1,\n  \"currency\": \"INR\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('FAILED');",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('ownershipTransfer'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "4. Asha - read own transfer",
+          "request": {
+            "method": "GET",
+            "url": "{{transactionUrl}}/api/v1/transfers/{{ownershipTransfer}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 200', () => {",
+                  "  pm.response.to.have.status(200);",
+                  "  pm.expect(pm.response.json().status).to.eql('FAILED');",
+                  "  pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('ownershipTransfer'));",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "5. Switch to Ram - Asha's transfer is hidden",
+          "request": {
+            "method": "GET",
+            "url": "{{transactionUrl}}/api/v1/transfers/{{ownershipTransfer}}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "6. Ram - cannot replay Asha's source",
+          "request": {
+            "method": "POST",
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{ownershipKey}}"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              },
+              "raw": "{\n  \"sourceAccountId\": \"{{frozenSource}}\",\n  \"targetAccountId\": \"{{activeTarget}}\",\n  \"amount\": 1,\n  \"currency\": \"INR\"\n}"
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Expected 404', () => {",
+                  "  pm.response.to.have.status(404);",
+                  "});"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "Banking workflow - creates test data",
+      "item": [
+        {
+          "name": "1. Register customer",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "const body = pm.response.json();",
+                  "pm.test('KYC starts PENDING', () => pm.expect(body.kycStatus).to.eql('PENDING'));",
+                  "if (pm.response.code === 201) pm.collectionVariables.set('customerId', body.id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{customerUrl}}/api/v1/customers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"Asha\",\n  \"lastName\": \"Rao\",\n  \"email\": \"asha.rao.{{$timestamp}}@example.com\",\n  \"phone\": \"+91-9000000000\",\n  \"dateOfBirth\": \"1990-04-12\"\n}"
+            }
+          }
+        },
+        {
+          "name": "2. Open account before KYC (expect 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422 until KYC is verified', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{accountUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"accountType\": \"SAVINGS\",\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "3. Verify KYC [KYC_OFFICER]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK', () => pm.response.to.have.status(200));",
+                  "pm.test('VERIFIED', () => pm.expect(pm.response.json().kycStatus).to.eql('VERIFIED'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "PATCH",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{customerUrl}}/api/v1/customers/{{customerId}}/kyc",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"status\": \"VERIFIED\"\n}"
+            }
+          }
+        },
+        {
+          "name": "4. Open account A [CUSTOMER]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('accountA', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{accountUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"accountType\": \"SAVINGS\",\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "5. Open account B",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.collectionVariables.set('accountB', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{accountUrl}}/api/v1/accounts",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"customerId\": \"{{customerId}}\",\n  \"accountType\": \"CURRENT\",\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "6. Deposit 1000.00 into A [BANK_TELLER]",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('balance is 1000', () => pm.expect(Number(pm.response.json().balance)).to.eql(1000));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{accountUrl}}/api/v1/accounts/{{accountA}}/deposits",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"amount\": 1000.00\n}"
+            }
+          }
+        },
+        {
+          "name": "7. Transfer 250.00 from A to B [CUSTOMER]",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 Created', () => pm.response.to.have.status(201));",
+                  "pm.test('COMPLETED', () => pm.expect(pm.response.json().status).to.eql('COMPLETED'));",
+                  "pm.collectionVariables.set('transferId', pm.response.json().id);"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountA}}\",\n  \"targetAccountId\": \"{{accountB}}\",\n  \"amount\": 250.00,\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "8. Replay the same request (same Idempotency-Key)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('200 OK, not 201', () => pm.response.to.have.status(200));",
+                  "pm.test('same transfer id', () => pm.expect(pm.response.json().id).to.eql(pm.collectionVariables.get('transferId')));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountA}}\",\n  \"targetAccountId\": \"{{accountB}}\",\n  \"amount\": 250.00,\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "9. Same key, different amount (expect 422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('422', () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey}}"
+              }
+            ],
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountA}}\",\n  \"targetAccountId\": \"{{accountB}}\",\n  \"amount\": 999.00,\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "10. Transfer more than the balance (expect FAILED)",
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.collectionVariables.set('idemKey2', pm.variables.replaceIn('{{$guid}}'));"
+                ]
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('201 with FAILED status', () => { pm.response.to.have.status(201); pm.expect(pm.response.json().status).to.eql('FAILED'); });",
+                  "pm.test('reason given', () => pm.expect(pm.response.json().failureReason).to.eql('Insufficient funds'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idemKey2}}"
+              }
+            ],
+            "url": "{{transactionUrl}}/api/v1/transfers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"sourceAccountId\": \"{{accountA}}\",\n  \"targetAccountId\": \"{{accountB}}\",\n  \"amount\": 5000.00,\n  \"currency\": \"INR\"\n}"
+            }
+          }
+        },
+        {
+          "name": "11. Check balances (A = 750, B = 250)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "const accounts = pm.response.json();",
+                  "const a = accounts.find(x => x.id === pm.collectionVariables.get('accountA'));",
+                  "const b = accounts.find(x => x.id === pm.collectionVariables.get('accountB'));",
+                  "pm.test('A is 750', () => pm.expect(Number(a.balance)).to.eql(750));",
+                  "pm.test('B is 250', () => pm.expect(Number(b.balance)).to.eql(250));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "url": "{{accountUrl}}/api/v1/accounts?customerId={{customerId}}"
+          }
+        },
+        {
+          "name": "12. Validation error (expect 400 with field errors)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('400', () => pm.response.to.have.status(400));",
+                  "pm.test('field errors present', () => pm.expect(pm.response.json().errors).to.have.property('email'));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{customerUrl}}/api/v1/customers",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"firstName\": \"\",\n  \"lastName\": \"Rao\",\n  \"email\": \"not-an-email\",\n  \"dateOfBirth\": \"1990-04-12\"\n}"
+            }
+          }
+        }
+      ]
+    }
+  ],
+  "auth": {
+    "oauth2": [
+      {
+        "key": "tokenName",
+        "value": "NexaBank-Asha",
+        "type": "string"
+      },
+      {
+        "key": "grant_type",
+        "value": "authorization_code_with_pkce",
+        "type": "string"
+      },
+      {
+        "key": "authUrl",
+        "value": "http://localhost:8180/realms/nexabank/protocol/openid-connect/auth",
+        "type": "string"
+      },
+      {
+        "key": "accessTokenUrl",
+        "value": "http://localhost:8180/realms/nexabank/protocol/openid-connect/token",
+        "type": "string"
+      },
+      {
+        "key": "clientId",
+        "value": "nexabank-postman",
+        "type": "string"
+      },
+      {
+        "key": "redirect_uri",
+        "value": "https://oauth.pstmn.io/v1/browser-callback",
+        "type": "string"
+      },
+      {
+        "key": "scope",
+        "value": "openid profile email",
+        "type": "string"
+      },
+      {
+        "key": "client_authentication",
+        "value": "body",
+        "type": "string"
+      },
+      {
+        "key": "challengeAlgorithm",
+        "value": "S256",
+        "type": "string"
+      },
+      {
+        "key": "useBrowser",
+        "value": true,
+        "type": "boolean"
+      },
+      {
+        "key": "addTokenTo",
+        "value": "header",
+        "type": "string"
+      }
+    ],
+    "type": "oauth2"
+  }
+}
