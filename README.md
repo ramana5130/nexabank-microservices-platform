@@ -16,7 +16,7 @@ Account and Transaction services use `GATEWAY_URL` for ownership checks. The gat
 `CUSTOMER_SERVICE_URL`, `ACCOUNT_SERVICE_URL` and `TRANSACTION_SERVICE_URL`
 as origins without trailing slashes. Transaction Service uses `ACCOUNT_SERVICE_URL`
 directly for internal posting.
-The gateway does not route `/internal/**`. Keep ports 8081–8084 private.
+The gateway does not route `/internal/**`. Keep ports 8081–8087 and 8091 private.
 Each application imports `BankingSecurity` from the shared `security` module.
 Public banking routes require a signed access token from `KEYCLOAK_ISSUER`
 (default `http://localhost:8180/realms/nexabank`) with `NEXABANK_AUDIENCE`
@@ -191,10 +191,11 @@ flowchart LR
 | account-service | 8082 | `account_db.accounts`, `processed_transfers` | Accounts, balances, atomic transfer posting |
 | transaction-service | 8083 | `transaction_db.transfers` | Transfer lifecycle, idempotency keys |
 | ledger-service | 8084 | ledger_db | Append-only journals and entries |
+| notification-service | 8091 | `notification_db.notifications` | Notification storage and health checks |
 
 Design points worth reading in the code:
 
-- **Database per service.** Three logical databases on one local SQL Server instance; no cross-database access. Services reference each other's data by ID only.
+- **Database per service.** Five logical databases on one local SQL Server instance; no cross-database access. Services reference each other's data by ID only.
 - **Idempotent transfers.** `POST /api/v1/transfers` requires an `Idempotency-Key`. A repeat returns the stored result; the same key with a different body is rejected.
 - **Safe retries after failure.** Transaction Service never calls Account Service inside a database transaction. If the outcome is unknown (timeout), the transfer stays `PENDING` and a retry re-sends the same reference, which Account Service applies at most once.
 - **Local consistency, deliberately.** Both balance changes happen in one Account Service transaction, with optimistic locking and a database `CHECK (balance >= 0)`. Phase 6 replaces this with a saga and outbox; see [ADR 0003](docs/decisions/0003-phase1-local-consistency.md).
@@ -343,11 +344,38 @@ port 8090. A blank Health column in status means Docker has no built-in
 health check for that container. Use `start -TimeoutSeconds 300` for a slow
 startup. New machines and renamed Compose projects need initial setup first.
 
-### Start all five on Windows
+### Notification Service setup for Phase 5.5.1
+
+Fresh SQL Server initialization creates `notification_db`. On an existing
+server, run this once before launching the updated stack.
+
+```sql
+IF DB_ID('notification_db') IS NULL CREATE DATABASE notification_db;
+GO
+```
+
+Give the configured database user migration access. Flyway creates
+`dbo.notifications` and Hibernate checks the mapping at startup.
+Each row represents one delivery per event, recipient account and channel.
+Two accounts owned by one customer can receive distinct notifications.
+The table stores account IDs without email addresses or phone numbers.
+
+Only the health endpoint is exposed. This phase has no Kafka listener,
+gateway route or delivery provider. Transfers leave the table empty.
+Verify with `Invoke-RestMethod http://localhost:8091/actuator/health`
+and the following SQL after startup.
+
+```sql
+USE notification_db;
+SELECT version, script, success FROM dbo.flyway_schema_history;
+SELECT COUNT(*) AS notification_count FROM dbo.notifications;
+```
+
+### Start all six on Windows
 
 Keep SQL Server and Keycloak running, fill in the two local files above,
 and set JAVA_HOME to JDK 21. Stop any individual IntelliJ runs occupying
-8080–8084. From a PowerShell terminal at the checkout root, run
+8080–8084 and 8091. From a PowerShell terminal at the checkout root, run
 
 ```powershell
 .\scripts\start-local.ps1
@@ -355,7 +383,7 @@ and set JAVA_HOME to JDK 21. Stop any individual IntelliJ runs occupying
 
 Gradle builds the executable jars once. The launcher waits for each
 `/actuator/health` to report UP before starting the next process, in order
-Customer → Account → Transaction → Ledger → Gateway. Logs are under `build/local-logs`.
+Customer → Account → Transaction → Ledger → Notification → Gateway. Logs are under `build/local-logs`.
 Keep the terminal open. Ctrl+C terminates the launched JVMs in reverse order,
 so finish any active transfers first. A startup failure also stops this run.
 Use `-CheckOnly` to stop automatically after verification or
@@ -375,7 +403,7 @@ in the same checkout. For a Ledger downtime test run the commands separately.
 ```
 
 Both commands accept `customer-service`, `account-service`, `transaction-service`,
-`ledger-service`, `ledger-service-2`, `ledger-service-3`, `ledger-service-4` and
+`ledger-service`, `ledger-service-2`, `ledger-service-3`, `ledger-service-4`, `notification-service` and
 `api-gateway`. Use `.\scripts\start-local.ps1 -LedgerInstances 3` for three
 Ledger JVMs. The default is one. Keep optional ports 8085–8087 private.
 The launcher exchanges requests through
@@ -397,6 +425,7 @@ Avoid running Gradle clean while the launcher is active.
 ./gradlew :backend:account-service:bootRun
 ./gradlew :backend:transaction-service:bootRun
 ./gradlew :backend:ledger-service:bootRun
+./gradlew :backend:notification-service:bootRun
 ./gradlew :backend:api-gateway:bootRun
 ```
 
@@ -404,7 +433,7 @@ Flyway creates each service's tables on first start. The SQL Server image is x86
 
 ## Verify it
 
-Restart all five applications. Without a token, verify that GET requests to
+Restart all six applications. Without a token, verify that GET requests to
 `/api/v1/customers/{id}` on 8081, `/api/v1/accounts/{id}` on 8082 and
 `/api/v1/transfers/{id}` on 8083 return 401. Public health checks remain available.
 Import
@@ -425,12 +454,12 @@ Run the unit tests:
 ./gradlew test
 ```
 
-Health checks: `http://localhost:8081/actuator/health` (and 8082, 8083, 8084).
+Health checks: `http://localhost:8081/actuator/health` (and 8082, 8083, 8084, 8091).
 
 ## Repository layout
 
 ```text
-backend/                  api-gateway, customer-service, account-service, transaction-service, ledger-service
+backend/                  api-gateway, customer-service, account-service, transaction-service, ledger-service, notification-service
 infrastructure/docker/    SQL Server database initialisation
 docs/decisions/           Architecture Decision Records
 docs/api-documentation/   Postman collection

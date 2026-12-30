@@ -9,9 +9,9 @@ docker pull mcr.microsoft.com/mssql/server:2022-latest
 .\gradlew.bat test e2eTest
 ```
 
-The regular `test` task stays Docker-free. The separate `e2eTest` task builds all five boot JARs and launches them on temporary loopback ports. It creates four databases in a disposable container, runs Flyway and removes the container after the suite. Your running services can stay up. Allow several minutes for cold startup.
+The regular `test` task stays Docker-free. The separate `e2eTest` task builds all six boot JARs and launches them on temporary loopback ports. It creates five databases in a disposable container, runs Flyway and removes the container after the suite. Your running services can stay up. Allow several minutes for cold startup.
 
-The test gateway gives customer and account calls 20 seconds to accommodate five cold JVMs on one machine. The posting grant retains its three-second timeout. This suite checks behavior under a simulated grant timeout. It does not measure normal gateway latency or reproduce every cause of a 504.
+The test gateway gives customer and account calls 20 seconds to accommodate six cold JVMs on one machine. The posting grant retains its three-second timeout. This suite checks behavior under a simulated grant timeout. It does not measure normal gateway latency or reproduce every cause of a 504.
 
 ## Kafka and Ledger regression
 

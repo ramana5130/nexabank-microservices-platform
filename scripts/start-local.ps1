@@ -17,6 +17,7 @@ $services = [ordered]@{
     'ledger-service-2' = 8085
     'ledger-service-3' = 8086
     'ledger-service-4' = 8087
+    'notification-service' = 8091
     'api-gateway' = 8080
 }
 $startup = $services.Keys | Where-Object {

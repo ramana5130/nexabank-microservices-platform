@@ -72,7 +72,8 @@ final class BankStack implements AutoCloseable {
                 Thread.sleep(1000);
             }
         }
-        var services = List.of("customer-service", "account-service", "transaction-service", "ledger-service", "api-gateway");
+        var services = List.of("customer-service", "account-service", "transaction-service",
+                "ledger-service", "notification-service", "api-gateway");
         try (var connection = connect("master"); var sql = connection.createStatement()) {
             for (String name : services) {
                 if (name.endsWith("-service")) sql.execute("CREATE DATABASE " + database(name));
@@ -128,7 +129,7 @@ final class BankStack implements AutoCloseable {
         env.keySet().removeIf(k -> !Set.of("SYSTEMROOT","PATH","TEMP","TMP","WINDIR","HOME","USERPROFILE")
                 .contains(k.toUpperCase(Locale.ROOT)));
         env.put("KEYCLOAK_ISSUER", auth.issuer);
-        // Five cold JVMs share a developer workstation during this suite.
+        // Cold JVMs share a developer workstation during this suite.
         env.put("GATEWAY_CUSTOMER_TIMEOUT", "20s");
         env.put("GATEWAY_ACCOUNT_TIMEOUT", "20s");
         env.put("GATEWAY_URL", urls.get("api-gateway"));

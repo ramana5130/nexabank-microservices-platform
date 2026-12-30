@@ -35,6 +35,36 @@ class BankingWorkflowTest {
 
     @AfterAll void stop() throws Exception { if (bank != null) bank.close(); }
 
+    @Test void notificationSchemaAllowsOneDeliveryPerEventAccountAndChannel() throws Exception {
+        try (var db = bank.connect("notification_db")) {
+            db.setAutoCommit(false);
+            try (var insert = db.prepareStatement("""
+                    INSERT INTO dbo.notifications
+                        (id,event_id,event_type,event_version,transfer_id,correlation_id,recipient_account_id,channel,occurred_at)
+                    VALUES (NEWID(),?,'TransferCompleted',1,?,'notification-test',?,?,SYSUTCDATETIME())
+                    """)) {
+                insert.setString(1, UUID.randomUUID().toString());
+                insert.setString(2, UUID.randomUUID().toString());
+                insert.setString(3, UUID.randomUUID().toString());
+                insert.setString(4, "EMAIL");
+                assertEquals(1, insert.executeUpdate());
+                insert.setString(4, "SMS");
+                assertEquals(1, insert.executeUpdate());
+                insert.setString(3, UUID.randomUUID().toString());
+                assertEquals(1, insert.executeUpdate());
+                try (var sql = db.createStatement();
+                     var rows = sql.executeQuery("SELECT COUNT(*) FROM dbo.notifications WHERE status='PENDING'")) {
+                    assertTrue(rows.next());
+                    assertEquals(3, rows.getInt(1));
+                }
+                var duplicate = assertThrows(java.sql.SQLException.class, insert::executeUpdate);
+                assertEquals(2627, duplicate.getErrorCode());
+            } finally {
+                db.rollback();
+            }
+        }
+    }
+
     @Test void ledgerSchemaEnforcesUniqueReferencesAndAppendOnlyEntries() throws Exception {
         try (var db = bank.connect("ledger_db"); var sql = db.createStatement()) {
             String journal = """
