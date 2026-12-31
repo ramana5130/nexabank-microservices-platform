@@ -110,7 +110,7 @@ ORDER BY j.created_at DESC;
 
 ## Notification consumer
 
-Phase 5.5.2 uses the same Kafka settings under [Enable locally](#enable-locally).
+Phase 5.5.3 uses the same Kafka settings under [Enable locally](#enable-locally).
 The Windows launcher passes only those two Kafka properties from
 `transaction.env` to Notification. For an individual run, set the two
 environment variables on the Notification process as well. Kafka is disabled
@@ -123,10 +123,16 @@ by default. Transaction Service owns both topics.
 
 With `latest`, records published before the first assignment can be skipped.
 Wait for all six partition positions before testing. Subsequent starts resume
-at committed offsets while they remain valid. Each observation commits progress
-after logging the topic, partition and offset. It does not validate payloads,
-persist notifications or call a provider. Events observed here will already
-be behind the group's offsets when delivery is introduced.
+at committed offsets while they remain valid. Previously observed records are not backfilled.
+
+Notification validates the topic, transfer key and v1 payload. A completed
+transfer queues a PENDING EMAIL for each account. A failed transfer queues
+one for the source only. No provider is called. One database transaction
+covers all recipients before the listener returns and Kafka commits progress.
+Replay skips existing (event, account, channel) keys, preserving delivery status.
+Database failures retry every two seconds and can delay other records on
+this listener. Invalid records are logged by topic, partition and offset
+and skipped without a Notification dead-letter topic.
 
 1. Start the updated stack. Check both groups from a second terminal.
 
@@ -143,7 +149,13 @@ be behind the group's offsets when delivery is introduced.
    completed test transfer. Ledger should catch up while Notification lags.
 4. Run `.\scripts\start-service.ps1 notification-service`. Check both
    groups again after Kafka detects the membership change. Notification
-   should catch up without another transfer. Its table stays empty.
+   should catch up without another transfer. Check the two pending rows using the original transfer ID.
+
+```sql
+SELECT transfer_id, event_type, recipient_account_id, channel, status, occurred_at
+FROM notification_db.dbo.notifications
+WHERE transfer_id = '<transfer UUID from Postman>';
+```
 
 ## Ledger scaling
 

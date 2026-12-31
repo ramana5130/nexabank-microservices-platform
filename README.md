@@ -362,8 +362,8 @@ The table stores account IDs without email addresses or phone numbers.
 
 Only the health endpoint is exposed. With Kafka enabled the
 [independent Notification group](docs/transfer-events.md#notification-consumer)
-observes completed and failed transfers. Phase 5.5.2 commits offsets after
-logging record metadata. Transfers leave the table empty and send no messages.
+queues pending emails for both accounts on completion and for the sender
+on failure. Phase 5.5.3 persists these rows without contacting a provider.
 Verify with `Invoke-RestMethod http://localhost:8091/actuator/health`
 and the following SQL after startup.
 

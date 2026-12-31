@@ -64,7 +64,7 @@ class BankingWorkflowTest {
                 insert.setString(3, UUID.randomUUID().toString());
                 assertEquals(1, insert.executeUpdate());
                 try (var sql = db.createStatement();
-                     var rows = sql.executeQuery("SELECT COUNT(*) FROM dbo.notifications WHERE status='PENDING'")) {
+                     var rows = sql.executeQuery("SELECT COUNT(*) FROM dbo.notifications WHERE status='PENDING' AND correlation_id='notification-test'")) {
                     assertTrue(rows.next());
                     assertEquals(3, rows.getInt(1));
                 }
@@ -300,6 +300,7 @@ class BankingWorkflowTest {
         try (var admin = Admin.create(Map.of("bootstrap.servers", bank.bootstrap))) {
             awaitOffsets(admin, NOTIFICATIONS, originals);
         }
+        verifyNotifications(expected);
         verifyLedger(expected);
     }
 
@@ -313,6 +314,30 @@ class BankingWorkflowTest {
             assertTrue(System.nanoTime() < deadline, group + " expected " + required + " observed " + offsets);
             Thread.sleep(500);
         }
+    }
+
+    private void verifyNotifications(Map<String, JsonNode> events) throws Exception {
+        var expected = new HashSet<String>();
+        for (var event : events.values()) {
+            String prefix = event.get("eventId").asString() + "/" + event.get("transferId").asString() + "/";
+            expected.add(prefix + event.get("sourceAccountId").asString());
+            if ("TransferCompleted".equals(event.get("eventType").asString())) {
+                expected.add(prefix + event.get("targetAccountId").asString());
+            }
+        }
+        try (var db = bank.connect("notification_db"); var sql = db.createStatement();
+             var rows = sql.executeQuery("SELECT * FROM dbo.notifications")) {
+            while (rows.next()) {
+                String transfer = rows.getString("transfer_id").toLowerCase(Locale.ROOT);
+                String key = rows.getString("event_id") + "/" + transfer + "/" + rows.getString("recipient_account_id");
+                assertTrue(expected.remove(key.toLowerCase(Locale.ROOT)), key);
+                assertEquals("EMAIL", rows.getString("channel"));
+                assertEquals("PENDING", rows.getString("status"));
+                assertEquals(events.get(transfer).get("correlationId").asString(), rows.getString("correlation_id"));
+                assertEquals(events.get(transfer).get("eventType").asString(), rows.getString("event_type"));
+            }
+        }
+        assertTrue(expected.isEmpty(), expected.toString());
     }
 
     private void verifyLedger(Map<String, JsonNode> events) throws Exception {
@@ -339,10 +364,7 @@ class BankingWorkflowTest {
             required.forEach((partition, next) -> assertTrue(before.get(partition).offset() < next));
             bank.restartNotification();
             awaitOffsets(admin, NOTIFICATIONS, required);
-            try (var rows = sql.executeQuery("SELECT COUNT(*) FROM notification_db.dbo.notifications")) {
-                assertTrue(rows.next());
-                assertEquals(0, rows.getInt(1));
-            }
+            verifyNotifications(events);
             try (var rows = sql.executeQuery("""
                     SELECT t.status,j.event_id,j.correlation_id,j.currency,d.amount,c.amount,
                            t.amount,d.account_id,c.account_id,t.source_account_id,t.target_account_id,t.id
