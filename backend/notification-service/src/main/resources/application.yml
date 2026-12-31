@@ -12,6 +12,13 @@ spring:
       auto-offset-reset: latest
     listener:
       ack-mode: record
+    producer:
+      acks: all
+      properties:
+        enable.idempotence: true
+        max.block.ms: 5000
+        request.timeout.ms: 5000
+        delivery.timeout.ms: 15000
   application:
     name: notification-service
   security:

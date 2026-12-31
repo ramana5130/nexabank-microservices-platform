@@ -393,6 +393,78 @@ class BankingWorkflowTest {
             }
             sql.execute("DROP TRIGGER fail_first_credit");
             verifyDeadLetters(producer, sql, topic);
+            verifyNotificationRecovery(producer, admin);
+        }
+    }
+
+    private void verifyNotificationRecovery(KafkaProducer<String,String> producer, Admin admin) throws Exception {
+        String topic = "nexabank.transfers.completed";
+        String failed = "nexabank.transfers.failed";
+        String id = UUID.randomUUID().toString();
+        String recipient = UUID.randomUUID().toString();
+        String payload = """
+                {"eventId":"%s","transferId":"%s","eventVersion":1,"eventType":"TransferCompleted",
+                 "sourceAccountId":"%s","targetAccountId":"%s","correlationId":"notification-recovery",
+                 "amount":25.00,"currency":"INR","occurredAt":"2026-01-01T00:00:00Z"}
+                """.formatted(UUID.randomUUID(), id, UUID.randomUUID(), recipient);
+        try (var db = bank.connect("notification_db"); var sql = db.createStatement();
+             var reader = new KafkaConsumer<String,String>(Map.of("bootstrap.servers", bank.bootstrap,
+                     "enable.auto.commit", false), new StringDeserializer(), new StringDeserializer())) {
+            // Fail the second recipient to prove that the first insert also rolls back.
+            sql.execute("CREATE SEQUENCE notification_attempt AS INT START WITH 1 INCREMENT BY 1");
+            sql.execute("""
+                    CREATE TRIGGER fail_notification ON dbo.notifications AFTER INSERT AS
+                    BEGIN
+                        IF EXISTS (SELECT 1 FROM inserted WHERE recipient_account_id='%s')
+                        BEGIN
+                            DECLARE @attempt INT = NEXT VALUE FOR notification_attempt;
+                            THROW 51005, 'Forced notification failure', 1;
+                        END
+                    END
+                    """.formatted(recipient));
+            var invalid = producer.send(new ProducerRecord<>(failed, 1, id, "{bad")).get(10, TimeUnit.SECONDS);
+            var exhausted = producer.send(new ProducerRecord<>(topic, 1, id, payload)).get(10, TimeUnit.SECONDS);
+            var expected = new HashMap<TopicPartition,org.apache.kafka.clients.producer.RecordMetadata>();
+            expected.put(new TopicPartition("nexabank.notification.transfers.failed.dlt", 1), invalid);
+            expected.put(new TopicPartition("nexabank.notification.transfers.completed.dlt", 1), exhausted);
+            reader.assign(List.copyOf(expected.keySet()));
+            reader.seekToBeginning(reader.assignment());
+            long deadline = System.nanoTime() + Duration.ofSeconds(50).toNanos();
+            while (!expected.isEmpty() && System.nanoTime() < deadline) {
+                for (var letter : reader.poll(Duration.ofSeconds(1))) {
+                    var source = expected.remove(new TopicPartition(letter.topic(), letter.partition()));
+                    assertNotNull(source);
+                    assertEquals(id, letter.key());
+                    assertEquals(source == invalid ? "{bad" : payload, letter.value());
+                    var headers = new HashMap<String,String>();
+                    letter.headers().forEach(h -> headers.put(h.key(),
+                            new String(h.value(), java.nio.charset.StandardCharsets.UTF_8)));
+                    assertEquals(source.topic(), headers.get("source-topic"));
+                    assertEquals("1", headers.get("source-partition"));
+                    assertEquals(Long.toString(source.offset()), headers.get("source-offset"));
+                    assertNotNull(headers.get("failure-class"));
+                }
+            }
+            assertTrue(expected.isEmpty(), "Missing notification dead letters");
+            var partition = new TopicPartition(topic, 1);
+            awaitOffsets(admin, NOTIFICATIONS, Map.of(partition, exhausted.offset()+1,
+                    new TopicPartition(failed, 1), invalid.offset()+1));
+            String count = "SELECT COUNT(*) FROM dbo.notifications WHERE correlation_id='notification-recovery'";
+            try (var rows = sql.executeQuery("SELECT CONVERT(int,current_value), (" + count
+                    + ") FROM sys.sequences WHERE name='notification_attempt'")) {
+                assertTrue(rows.next());
+                assertEquals(4, rows.getInt(1));
+                assertEquals(0, rows.getInt(2));
+            }
+            sql.execute("DROP TRIGGER fail_notification");
+            for (int i = 0; i < 2; i++) {
+                var replay = producer.send(new ProducerRecord<>(topic, 1, id, payload)).get(10, TimeUnit.SECONDS);
+                awaitOffsets(admin, NOTIFICATIONS, Map.of(partition, replay.offset()+1));
+                try (var rows = sql.executeQuery(count)) {
+                    assertTrue(rows.next());
+                    assertEquals(2, rows.getInt(1));
+                }
+            }
         }
     }
 

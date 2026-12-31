@@ -24,6 +24,10 @@ The suite waits for the Notification group's initial positions on both
 topics before sending transfers. It checks both outcomes, stops Notification,
 and verifies that only Ledger advances through the completed-event replays.
 After restart Notification must catch up without duplicating pending email rows for completed transfers. The suite also verifies sender-only notifications for failed transfers.
+The disposable stack tests malformed input on the failed topic and forces
+the second recipient insert to fail on the completed topic. It checks both
+Notification DLTs, four database attempts, rollback, offset advancement
+and two replays after removing the fault.
 The default run leaves Kafka disabled.
 
 ## Ledger scaling regression

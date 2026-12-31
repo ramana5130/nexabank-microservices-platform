@@ -130,9 +130,7 @@ transfer queues a PENDING EMAIL for each account. A failed transfer queues
 one for the source only. No provider is called. One database transaction
 covers all recipients before the listener returns and Kafka commits progress.
 Replay skips existing (event, account, channel) keys, preserving delivery status.
-Database failures retry every two seconds and can delay other records on
-this listener. Invalid records are logged by topic, partition and offset
-and skipped without a Notification dead-letter topic.
+See [Notification recovery](#notification-recovery) for failure handling.
 
 1. Start the updated stack. Check both groups from a second terminal.
 
@@ -156,6 +154,47 @@ SELECT transfer_id, event_type, recipient_account_id, channel, status, occurred_
 FROM notification_db.dbo.notifications
 WHERE transfer_id = '<transfer UUID from Postman>';
 ```
+
+## Notification recovery
+
+Phase 5.5.4 isolates Notification failures from Ledger. A valid
+`TransferFailed` is a normal business outcome and queues a sender email.
+A dead letter means Notification could not process a record.
+
+| Source | Notification dead-letter topic (DLT) |
+| --- | --- |
+| `nexabank.transfers.completed` | `nexabank.notification.transfers.completed.dlt` |
+| `nexabank.transfers.failed` | `nexabank.notification.transfers.failed.dlt` |
+
+Invalid JSON, invalid v1 events and data integrity failures go directly to
+the corresponding DLT. Other failures get three blocking retries after
+1, 2 and 4 seconds. A restart can reset the count. Both recipient inserts
+roll back together. Recovery waits for the broker to acknowledge the DLT
+write before advancing the source offset. An unavailable DLT can stall
+processing. A crash before the offset commit can duplicate a dead letter.
+Monitor both DLTs even when group lag is zero.
+
+1. In Kafbat, inspect the original key and value and the headers
+   `source-topic`, `source-partition`, `source-offset` and `failure-class`.
+   Match the source coordinates with the Notification log. Each DLT has
+   three partitions in the lab and preserves the source partition number.
+2. Fix the cause first. For a valid transfer, set `$transferId` and
+   `$eventId` from the reviewed dead letter. Preview the original outbox
+   record in the local lab. The script rejects existing email rows.
+   Missing rows alone do not establish a DLT failure. Older events from
+   the observation-only phase may also have no rows.
+
+   ```powershell
+   .\scripts\replay-notification.ps1 -TransferId $transferId -EventId $eventId
+   ```
+
+3. After checking the preview, append `-Publish` once. This republishes the
+   original outbox event to all source subscribers, including Ledger for
+   completed transfers. It leaves the DLT intact. Never submit a new payment
+   to fix a missing notification. Investigate malformed records separately.
+4. Verify the source group caught up, check the log for the new offset and
+   query the rows by transfer ID. Expect two emails for completion or one
+   for failure. Check for new dead letters before repeating any repair.
 
 ## Ledger scaling
 
